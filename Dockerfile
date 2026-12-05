@@ -8,6 +8,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+# The platform CI only builds this image, so tests run here: a failing test
+# fails `make preflight` and CI alike.
+RUN CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...
 # CGO off => fully static binary that runs on distroless static.
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /golf .
 
