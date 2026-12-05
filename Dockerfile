@@ -2,7 +2,10 @@
 # linux/amd64 per the flightdeck contract; the final image has no shell or
 # package manager, so the Trivy image scan has almost no surface to flag.
 
-FROM --platform=linux/amd64 golang:1.26-alpine AS build
+# Exact patch pin: a floating tag lets a stale local cache build a different
+# (older) Go than CI, so Trivy flags stdlib CVEs locally only. When Trivy
+# reports stdlib CVEs, bump this to the fixed version it names.
+FROM --platform=linux/amd64 golang:1.26.11-alpine AS build
 WORKDIR /src
 # Cache module downloads separately from source changes.
 COPY go.mod go.sum ./
