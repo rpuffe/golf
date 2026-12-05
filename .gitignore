@@ -21,3 +21,14 @@ __pycache__/
 
 # Original photos (full size, with GPS); the game ships stripped copies in web/media/
 /media/
+
+# Local `go build` output; the image builds its own binary from source (Dockerfile)
+/golf
+
+# Agent-local state (worktrees, per-machine permissions, browser-test output)
+.claude/worktrees/
+.claude/settings.local.json
+.playwright-mcp/
+
+# verify skill: server binary, pid/log files and evidence runs
+.verify-out/

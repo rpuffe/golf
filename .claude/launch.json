@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "golf",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "."],
+      "env": { "WEB_DIR": "web", "PORT": "8081" },
+      "port": 8081
+    }
+  ]
+}
