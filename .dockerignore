@@ -23,3 +23,7 @@ __pycache__/
 
 # Local `go build` output; the build stage compiles its own
 /golf
+
+# Agent-local state; never belongs in the image
+.claude/
+.playwright-mcp/
