@@ -27,3 +27,4 @@ __pycache__/
 # Agent-local state; never belongs in the image
 .claude/
 .playwright-mcp/
+.verify-out/

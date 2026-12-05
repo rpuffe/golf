@@ -29,3 +29,6 @@ __pycache__/
 .claude/worktrees/
 .claude/settings.local.json
 .playwright-mcp/
+
+# verify skill: server binary, pid/log files and evidence runs
+.verify-out/
