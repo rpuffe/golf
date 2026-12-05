@@ -21,3 +21,6 @@ __pycache__/
 
 # Original photos (full size, with GPS); the game ships stripped copies in web/media/
 /media/
+
+# Local `go build` output; the image builds its own binary from source (Dockerfile)
+/golf

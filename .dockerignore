@@ -20,3 +20,6 @@ node_modules/
 vendor/
 __pycache__/
 *.pyc
+
+# Local `go build` output; the build stage compiles its own
+/golf
