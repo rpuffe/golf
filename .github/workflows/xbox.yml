@@ -55,5 +55,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: golf-xbox
-          path: out
+          # Only what the console needs: the package, the certificate, and the
+          # x64 framework packages. The build also emits other architectures.
+          path: |
+            out/*.cer
+            out/*/*.msix
+            out/*/Dependencies/x64/*.appx
           if-no-files-found: error

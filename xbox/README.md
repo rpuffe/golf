@@ -5,8 +5,11 @@ that shows the live game site full screen. The game itself is unchanged and
 still served by the Go server; the tile is only a window onto it. The site
 address is one constant in `MainPage.xaml.cs`.
 
-If the site is down (it is often parked and answers 503), the tile shows
-"Can't reach the course right now." with a Try again button.
+The site sleeps after 30 idle minutes and answers 503 until woken. When the
+tile finds it asleep, it opens the platform's wake page for golf, which starts
+the site, waits (a minute or two), and then forwards to the game. If that
+fails too, the tile shows "Can't reach the course right now." with a Try again
+button.
 
 Nothing here can be built on a Mac. GitHub Actions builds it.
 
@@ -16,8 +19,9 @@ Nothing here can be built on a Mac. GitHub Actions builds it.
 2. Press Run workflow, or open a run from a push or pull request that touched `xbox/`.
 3. Download the `golf-xbox` artifact and unzip it.
 
-The unzipped folder holds the app package (`.msix` or `.appx`), a
-`GolfXbox-test.cer` certificate, and `Dependencies/x64` with the framework
+The unzipped folder holds a `GolfXbox-test.cer` certificate and a
+`GolfXbox_1.0.0.0_x64_Test` folder. Inside that are the app package
+(`GolfXbox_1.0.0.0_x64.msix`) and `Dependencies/x64` with the five framework
 packages the app needs. The certificate is made fresh on every run, so each
 build is signed by a different throwaway key.
 
@@ -37,10 +41,10 @@ https://<console-ip>:11443
 
 ## Not yet proven
 
-None of this has been run. A real Actions run and a real console are needed to confirm each item.
+The Actions build compiles the app and produces the package. Nothing has run
+on a console yet, so a real console is needed to confirm each item.
 
-- The msbuild flags in the workflow produce a package at all.
-- The XAML and WebView2 code compiles (it was written without a compiler).
+- Waking a sleeping site from the tile, end to end.
 - A test-signed package installs through Device Portal.
 - The exact Device Portal clicks for adding a package and its dependencies.
 - The WebView2 runtime is present on the console.

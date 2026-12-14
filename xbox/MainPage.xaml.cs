@@ -12,7 +12,13 @@ namespace GolfXbox
         // by itself when it sees a controller (or "Xbox" in the user agent).
         private const string SiteUrl = "https://golf.fd.robertpuffe.com";
 
-        private enum State { Loading, Playing, Unreachable }
+        // The site sleeps after 30 idle minutes and answers 503 until woken.
+        // This platform page starts it, waits, then forwards to the site itself.
+        private const string WakeUrl = "https://wake.fd.robertpuffe.com/?svc=golf";
+
+        private enum State { Loading, Waking, Playing, Unreachable }
+
+        private State state;
 
         public MainPage()
         {
@@ -42,7 +48,28 @@ namespace GolfXbox
 
         private void OnNavigationCompleted(Microsoft.UI.Xaml.Controls.WebView2 sender, CoreWebView2NavigationCompletedEventArgs e)
         {
-            Show(e.IsSuccess && e.HttpStatusCode < 400 ? State.Playing : State.Unreachable);
+            bool ok = e.IsSuccess && e.HttpStatusCode < 400;
+            bool onSite = sender.Source != null && sender.Source.Host == new Uri(SiteUrl).Host;
+
+            if (ok && onSite)
+            {
+                Show(State.Playing);
+            }
+            else if (ok)
+            {
+                // The wake page is showing; it refreshes itself until the site is up.
+                Show(State.Waking);
+            }
+            else if (state == State.Loading)
+            {
+                // First try failed: the site is probably asleep. Wake it once.
+                Show(State.Waking);
+                sender.CoreWebView2.Navigate(WakeUrl);
+            }
+            else
+            {
+                Show(State.Unreachable);
+            }
         }
 
         private async void TryAgain_Click(object sender, RoutedEventArgs e)
@@ -50,8 +77,9 @@ namespace GolfXbox
             await StartAsync();
         }
 
-        private void Show(State state)
+        private void Show(State next)
         {
+            state = next;
             Overlay.Visibility = state == State.Unreachable ? Visibility.Visible : Visibility.Collapsed;
             switch (state)
             {
