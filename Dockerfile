@@ -5,7 +5,7 @@
 # Exact patch pin: a floating tag lets a stale local cache build a different
 # (older) Go than CI, so Trivy flags stdlib CVEs locally only. When Trivy
 # reports stdlib CVEs, bump this to the fixed version it names.
-FROM --platform=linux/amd64 golang:1.26.11-alpine AS build
+FROM --platform=linux/amd64 golang:1.26.12-alpine AS build
 WORKDIR /src
 # Cache module downloads separately from source changes.
 COPY go.mod go.sum ./
