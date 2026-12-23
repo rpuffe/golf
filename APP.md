@@ -19,6 +19,7 @@ plus a small JSON/SSE API. README.md has the game design and API table.
 
 ## Gotchas
 
+- `xbox/` is a UWP tile that wraps the live site for an Xbox in Dev Mode. GitHub Actions builds it (`.github/workflows/xbox.yml`); it can't build on a Mac and is excluded from the image. See `xbox/README.md`.
 - Design docs go in `design/`, agent notes here. `docs/` belongs to the platform.
 - Trivy flags `stdlib` CVEs: bump the pinned `golang:1.26.x-alpine` in the Dockerfile to the fixed version Trivy names. It's not app code.
 - A stored score logs `round complete:`, which emails the platform operator through the `round-played` alert on golf and golf-dev alike. Don't script score posts against deployed URLs.
