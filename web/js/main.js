@@ -7,12 +7,14 @@ import { buildCourse } from './course.js';
 import { simulate, launch, frameAt, prepColliders, puttPower, puttMetres, windmillAngle, auraGrowth, CLUBS, CLUB_ORDER, R, CUP_R, FPS } from './physics.js';
 import { extraColliders, placeTombs } from './trees.js';
 import { GOLFERS, buildGolfer, animateGolfer, golferAddress, buildGolferPortrait, GOLFER_IMPACT } from './golfers.js';
-import { buildGooseBreed, buildMonsterGoose, animateMonsterGoose, buildBossCrown, animateBossCrown, MONSTER_GRAB_PICK, MONSTER_THROW_RELEASE } from './geese.js';
+import { buildGooseBreed, buildGooseSampler, buildBossCrown, animateBossCrown } from './geese.js';
+import { buildMonsterGoose, animateMonsterGoose, MONSTER_GRAB_PICK, MONSTER_THROW_RELEASE } from './sasquack.js';
 import { buildOldTom, animateOldTom, buildScareFace, animateScareFace, oldTomAddress, setOldTomOpacity, SWING_IMPACT } from './characters.js';
 import { HOLES, TOTAL_PAR, resolveHole } from './holes.js';
 import { planHole, planFrom } from './oldtom.js';
 import * as W from './world.js';
 import { createGfx } from './gfx/world.js';
+import { buildPine } from './gfx/trees.js';
 import * as AUDIO from './audio.js';
 import { sfx, unlockAudio as unlockAudioOnly, setMuted, isMuted, setWindAmbience, flightSound, gooseSong, GOOSE_SONG_SECS, swingTone } from './audio.js';
 const setAmbience = l => AUDIO.setAmbience?.(l);
@@ -1479,7 +1481,8 @@ function startChore(kind, { sand = false, then = startWalk } = {}) {
     const x = (i + 0.5) * CH.CELL - CH.W / 2, y = (j + 0.5) * CH.CELL - CH.W / 2;
     if (Math.hypot(x, y) < CH.R) { cells[j * n + i] = 1; dirty++; }
   }
-  Object.assign(chore, { active: true, kind, sand, then, t: 0, ready: READY_SECS, limit: 10,   // (owner) a quiet 10 s, never shown cells, n, dirty, prog: 0,
+  Object.assign(chore, { active: true, kind, sand, then, t: 0, ready: READY_SECS, limit: 10,   // (owner) a quiet 10 s, never shown
+    cells, n, dirty, prog: 0,
     strips: Array(8).fill(0), peeled: 0, drag: null, cur: { x: CH.W / 2, y: CH.W / 2 }, spraying: false, padDown: false, keyAt: 0 });
   G.mode = 'chore'; document.body.classList.add('choring');
   $('choreTitle').textContent = kind === 'wash' ? '🚿 POWER WASH IT!' : '🥔 PEEL THE POTATO!';
@@ -1590,7 +1593,7 @@ function hatchEgg(at) {
   burst(at.x, at.y + 0.05, at.z, 10, 0xffe066, { speed: 1, up: 1.5, life: 1.2, grav: 1 });
   sfx.squeak?.(); setTimeout(() => sfx.squeak?.(), 180);
   if (adoptee) scene.remove(adoptee.mesh);
-  const mesh = W.buildGoose(); mesh.scale.setScalar(1.15 * 0.45); scene.add(mesh);
+  const mesh = buildGooseBreed('embden'); mesh.scale.setScalar(1.15 * 0.45); scene.add(mesh);   // at this size it is a gosling
   adoptee = { mesh, x: at.x, z: at.z, yaw: 0, phase: 0 };
   hud.toast("🐣 It thinks you're its parent.");
 }
@@ -3466,9 +3469,12 @@ let avatar = null;
 const charId = () => { const c = store.get('ghg3d_char'); return GOLFERS.some(g => g.id === c) ? c : 'pro'; };
 const tintHex = color => new THREE.Color(ROOM_COLORS[color % ROOM_COLORS.length]).getHex();
 function makeAvatar() {
-  if (avatar) scene.remove(avatar);
-  avatar = buildGolfer(charId(), G.room ? tintHex(G.room.myColor ?? 0) : undefined);
+  const tint = G.room ? tintHex(G.room.myColor ?? 0) : undefined, key = `${charId()}|${tint}`;
+  if (avatar?.userData.key === key) return;                    // the title card already made it
+  if (avatar) { scene.remove(avatar); avatar.traverse(o => o.skeleton?.dispose()); }
+  avatar = buildGolfer(charId(), tint); avatar.userData.key = key;
   avatar.visible = false; scene.add(avatar);
+  return gfx.warm(avatar, { rehearse: G.mode === 'title' });
 }
 function renderCharPick() {
   const cur = charId();
@@ -3478,8 +3484,9 @@ function renderCharPick() {
 const portraits = {};
 $('charPick').addEventListener('click', e => {
   const b = e.target.closest('.cp'); if (!b) return;
-  store.set('ghg3d_char', b.dataset.id); renderCharPick(); sfx.tick?.();
+  store.set('ghg3d_char', b.dataset.id); renderCharPick(); sfx.tick?.(); makeAvatar();
 });
+$('charPick').addEventListener('error', e => { const b = e.target.closest?.('.cp'); if (b) { delete portraits[b.dataset.id]; renderCharPick(); } }, true);   // no picture: back to the emoji
 function updateAvatar(dt) {
   if (!avatar || G.mode === 'walk') return;
   const s = G.shot, fc = G.flightCam;
@@ -3530,7 +3537,9 @@ function rivalAvatar(r) {
   if (!r.avatar || r.avatarId !== want) {
     if (r.avatar) scene.remove(r.avatar);
     r.avatar = buildGolfer(want, tintHex(r.color ?? 0)); r.avatarId = want; r.avatar.visible = false; r.avatarAt = null;
-    scene.add(r.avatar);
+    // see-through from the start, so fading to a ghost later needs no new shaders; drawn before the other see-through things, so sparks in front still show
+    r.avatar.traverse(o => { if (o.material) o.renderOrder = -1; for (const m of o.material ? [o.material].flat() : []) m.transparent = m.forceSinglePass = true; });
+    scene.add(r.avatar); gfx.warm(r.avatar);
   }
   return r.avatar;
 }
@@ -3550,6 +3559,7 @@ function updateRivalAvatar(r, p, dt) {
   const a = rivalAvatar(r);
   if (!p) { a.visible = false; return; }
   a.visible = true;
+  a.userData.setLod?.(a.position.distanceToSquared(camera.position) > 25 * 25 ? 1 : 0);
   ghostGolfer(a, (G.mode === 'address' || swing.active) && !G.shot && !!r.avatarAt && Math.hypot(r.avatarAt.x - G.ball.x, r.avatarAt.z - G.ball.z) < 6);
   const ball = r.playing ? { x: r.playing.shot.frames[0], z: r.playing.shot.frames[2] } : p;
   const toCup = Math.atan2(G.cup.x - ball.x, G.cup.z - ball.z);
@@ -4057,7 +4067,7 @@ function sasqShot(tree, ux, uz, L, camAt) {
   return { stand, heroAt, heroA: hero.a };
 }
 // the beats, in seconds: the camera holds on it a good while before it swings
-const SQ = { drop: 1.5, land: 1.85, roarEnd: 3.4, grabEnd: 3.8, pine: 3.8, tee: 4.0, throw: 5.4, swing: 5.5 };
+const SQ = { drop: 1.5, land: 1.85, roarEnd: 3.4, grabEnd: 3.8, pine: 3.8, tee: 4.0, throw: 5.4, swing: 5.65 };   // swing = the moment the pine meets the ball
 function sasqOnce(key, fn) { if (!G.sasq.fired[key]) { G.sasq.fired[key] = true; fn(); } }
 function updateSasquack(dt) {
   const S = G.sasq; if (!S) return;
@@ -4105,7 +4115,9 @@ function updateSasquack(dt) {
     sasq.position.set(stand.x, y, stand.z);
     { // it faces the hero camera
       const fy = Math.atan2(S.heroAt.x - stand.x, S.heroAt.z - stand.z);
-      sasq.rotation.y = t < SQ.roarEnd ? fy : Math.atan2(G.ball.x - stand.x, G.ball.z - stand.z) * 0.5 + fy * 0.5;
+      // ...then half way round to the ball, the short way (it used to turn its back)
+      const turn = Math.atan2(G.ball.x - stand.x, G.ball.z - stand.z) - fy;
+      sasq.rotation.y = t < SQ.roarEnd ? fy : fy + Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.5;
     }
     let state = { mode: 'idle' };
     if (t < SQ.land) state = { mode: 'idle' };
@@ -4119,10 +4131,7 @@ function updateSasquack(dt) {
     if (t >= SQ.roarEnd + 0.4 * MONSTER_GRAB_PICK) sasqOnce('grab', () => { ballMesh.visible = false; const b = W.buildBall(0xffffff); b.add(ballEyes.clone()); sasq.userData.carry.add(b); });
     if (t >= SQ.pine) sasqOnce('pine', () => {
       // a whole pine tree, from behind its back
-      const pine = new THREE.Group();
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 3, 7), new THREE.MeshStandardMaterial({ color: 0x5a3d26 })); trunk.position.y = -1.2;
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.2, 2.4, 8), new THREE.MeshStandardMaterial({ color: 0x2f5a2a, flatShading: true })); cone.position.y = 1.2;
-      pine.add(trunk, cone); pine.rotation.z = Math.PI;   // held by the top, roots-down swing end
+      const pine = buildPine(); pine.rotation.z = Math.PI;   // held by the top, roots-down swing end
       sasq.userData.handL.add(pine); S.pine = pine;
       sfx.tugPull?.(1); setTimeout(() => sfx.tick(), 200);
     });
@@ -4132,7 +4141,6 @@ function updateSasquack(dt) {
       const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.18, 8), new THREE.MeshStandardMaterial({ color: 0xf2ead8 })); stem.position.y = 0.09;
       const cap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xd8402e })); cap.position.y = 0.17;
       m.add(stem, cap); m.position.set(G.ball.x, G.course.h(G.ball.x, G.ball.z), G.ball.z); G.holeGroup.add(m); S.mushroom = m;
-      ballMesh.position.y += 0.22;
     });
     if (S.pine && t < SQ.throw) S.pine.rotation.x = Math.sin(t * 6) * 0.3;   // waggle
     if (t >= SQ.swing) sasqOnce('swing', () => {
@@ -4711,7 +4719,7 @@ function puppetGo(r, x, z, honk) {
   if (p?.hunt) return;   // a hunting goose takes no orders
   if (!p) {
     if (puppets.size >= 3) return;
-    const mesh = W.buildGoose(); scene.add(mesh);
+    const mesh = buildGooseBreed('embden'); scene.add(mesh);
     const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.035, 6, 14), new THREE.MeshStandardMaterial({ color: r.hex }));
     collar.rotation.x = Math.PI / 2; collar.position.set(0, 0.2, 0); mesh.userData.neckPivot.add(collar);
     const label = W.buildLabel(`🪿 ${r.name}`, r.hex); scene.add(label);
@@ -5880,7 +5888,7 @@ function frame() {
     } else if (G.mode === 'address' || G.mode === 'wheel' || G.mode === 'title' || (spareSwing() && !G.shot)) updateAddressCam(dt);
     updateWheel(dt);
     updateIdleHint(dt);
-    if (!G.shot || G.shot.kind === 'shoo') { const b = G.tomGrab ? G.tomGrab.myLie : G.ball; ballMesh.position.set(b.x, b.y, b.z); }
+    if (!G.shot || G.shot.kind === 'shoo') { const b = G.tomGrab ? G.tomGrab.myLie : G.ball; ballMesh.position.set(b.x, b.y + (G.sasq?.mushroom ? 0.3 : 0), b.z); }
     // camera shake
     if (G.shake > 0) {
       camera.position.x += (Math.random() - 0.5) * G.shake * 0.25;
@@ -6492,7 +6500,10 @@ loadHole(0);
 G.mode = 'title';
 renderClubs(); renderBag();
 connectLive();
-requestAnimationFrame(frame);
+// Build the first picture's shaders side by side before drawing it: the title card already works meanwhile.
+Promise.race([gfx.warmFirst(), new Promise(ok => setTimeout(ok, 6000))]).then(() => { G.tLast = performance.now() / 1000; requestAnimationFrame(frame); });
+// Get your golfer and every kind of goose ready while the player reads the title card, one at a time.
+setTimeout(async () => { await makeAvatar(); for (const o of [sasq, scareFace, buildGooseSampler()]) await gfx.warm(o, { rehearse: true }); }, 400);
 // Old Tom plans holes 2-7 while the player reads the title card.
 HOLES.forEach((_, i) => { if (i) setTimeout(() => ensureTom(i), 600 + i * 300); });
 

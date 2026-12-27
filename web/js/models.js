@@ -16,30 +16,58 @@ export function loadModels(names) {
     return cache.get(n);
   }));
 }
-async function fetchModel(name) {
-  const r = await fetch(`/models/${name}.bin`);
+async function download(name) {
+  const r = await fetch(`/models/${name}.bin`, { signal: AbortSignal.timeout(45000) });
   if (!r.ok) throw new Error(`model ${name}: HTTP ${r.status}`);
-  const buf = await new Response(r.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+  return new Response(r.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+}
+// The game can't start without its models, so a dropped download is tried again,
+// and if that fails the player gets a button instead of a dead title card.
+async function fetchModel(name) {
+  let buf;
+  for (let wait = 400; !buf; wait *= 3) {
+    try { buf = await download(name); } catch (e) {
+      if (wait > 4000) { sorry(); throw e; }
+      await new Promise(ok => setTimeout(ok, wait));
+    }
+  }
   const n = new DataView(buf).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), at = 4 + n;
+  const get = (T, off, len, stride = 4) => (head.lean ? unpack(new Uint8Array(buf, at + off, len * T.BYTES_PER_ELEMENT), new T(len), stride) : new T(buf, at + off, len));
   const geo = l => {
-    const g = new THREE.BufferGeometry(), P = new Uint16Array(buf, at + l.P, l.n * 4), pos = new Float32Array(l.n * 3);
+    const g = new THREE.BufferGeometry(), P = get(Uint16Array, l.P, l.n * 4), pos = new Float32Array(l.n * 3);
     for (let i = 0; i < l.n; i++) for (let a = 0; a < 3; a++) pos[i * 3 + a] = l.lo[a] + P[i * 4 + a] / 65535 * l.ext[a];
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const N = new Int8Array(buf, at + l.N, l.n * 4), nor = new Int8Array(l.n * 3); for (let i = 0; i < l.n; i++) for (let a = 0; a < 3; a++) nor[i * 3 + a] = N[i * 4 + a];
+    const N = get(Int8Array, l.N, l.n * 4), nor = new Int8Array(l.n * 3); for (let i = 0; i < l.n; i++) for (let a = 0; a < 3; a++) nor[i * 3 + a] = N[i * 4 + a];
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
-    g.setAttribute('tint', new THREE.BufferAttribute(new Uint8Array(buf, at + l.C, l.n * 4), 4, true));   // rgb paint, a = baked occlusion
-    g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(buf, at + l.J, l.n * 4), 4));
-    g.setAttribute('skinWeight', new THREE.BufferAttribute(new Uint8Array(buf, at + l.W, l.n * 4), 4, true));
-    g.setIndex(new THREE.BufferAttribute(new Uint16Array(buf, at + l.I, l.i), 1));
+    g.setAttribute('tint', new THREE.BufferAttribute(get(Uint8Array, l.C, l.n * 4), 4, true));   // rgb paint, a = baked occlusion
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(get(Uint8Array, l.J, l.n * 4), 4));
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(get(Uint8Array, l.W, l.n * 4), 4, true));
+    g.setIndex(new THREE.BufferAttribute(get(Uint16Array, l.I, l.i, 1), 1));
     g.userData.shared = true;               // disposeGroup and friends must leave it alone
     return g;
   };
   return { name, bones: head.bones, parts: head.parts.map(p => ({ name: p.name, mat: p.mat, geos: p.lods.map(geo) })) };
 }
+// a `lean` model's arrays are zigzag deltas in byte planes: see packed() in tools/sculpt/bake.mjs
+function unpack(b, a, stride) {
+  const wide = a.BYTES_PER_ELEMENT === 2, n = a.length / stride;
+  for (let c = 0; c < stride; c++) for (let i = 0, v = 0, at = c * n * (wide ? 2 : 1); i < n; i++, at++) {
+    const z = wide ? b[at] | b[at + n] << 8 : b[at];
+    v += (z >>> 1) ^ -(z & 1); a[i * stride + c] = v;
+    v = a[i * stride + c];
+  }
+  return a;
+}
 export function model(name) {
   const m = cache.get(name);
   if (!m || m instanceof Promise) throw new Error(`model ${name} isn't loaded: loadModels first`);
   return m;
+}
+function sorry() {
+  if (document.getElementById('loadFailed')) return;
+  const b = document.createElement('button'); b.id = 'loadFailed'; b.textContent = "The course didn't load. Tap to try again."; b.onclick = () => location.reload();
+  b.style.cssText = 'position:fixed;inset:0;margin:auto;z-index:999;width:min(320px,90vw);height:96px;font:600 18px Georgia,serif;color:#1f4a34;background:#fbf3df;border:3px solid #1f4a34;border-radius:14px;cursor:pointer';
+  document.body.append(b);
 }
 /** Skin a model onto joints. Returns { parts: {name: SkinnedMesh}, setLod(0|1) }. */
 export function attachModel(name, root, nodes, mats, { lod = 0, shadow = true } = {}) {

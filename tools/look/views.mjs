@@ -15,6 +15,7 @@ export const VIEWS = {
   'h1-cup': place(1, 14.9, -246.7),
   'h1-bigcup': { hole: 1, run: `golf.place(14.9,-246.7); golf.powerUp('bucket')`, wait: 1200 },
   'h1-over': { hole: 1, run: `dispatchEvent(new KeyboardEvent('keydown',{code:'KeyO',key:'o',bubbles:true}))`, wait: 1600 },
+  'h1-wash': { hole: 1, hideHud: false, run: `golf.choreTest('wash'); new Promise(r => setTimeout(r, 3500)).then(() => { for (let i = 0; i < 12; i++) golf.choreWash(90 + i * 9, 120); })`, wait: 300 },   // muck on the ball, a clean stripe, and a moving bar
   'h2-tee': { hole: 2 },
   'h2-bank': place(2, 14, -62),
   'h2-low': place(2, -8, -38),        // beside the pond, on land lower than its water
@@ -35,4 +36,6 @@ export const VIEWS = {
   'h9-boss': place(9, 8, -350),
   'h1-flight': { hole: 1, run: `golf.swing({power:1})`, wait: 2300 },
   'h1-walk': { hole: 1, run: `golf.swing({power:.5}); new Promise(r=>setTimeout(()=>{golf.skip();r()},400))`, wait: 900 },
+  // the Sasquack: milliseconds into its scene (drop 1500, roar 1850, grab 3400, pine 3800, strike 5400)
+  ...Object.fromEntries(Object.entries({ drop: 1680, roar: 2500, roar2: 2950, grab: 3700, pine: 4500, swing: 5250 }).map(([k, at]) => ['sasquack-' + k, { hole: 2, run: `golf.sasquackAt(); new Promise(ok => { const t0 = performance.now(), f = () => (golf.state().mode !== 'sasquack' || performance.now() - t0 > ${at} ? ok() : requestAnimationFrame(f)); f(); })`, wait: 0 }])),
 };
