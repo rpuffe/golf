@@ -57,8 +57,10 @@ export function hand(S, s, kind, { r = 1, cuff = 0 } = {}) {
   // the thumb: down the grip in a fist, out to the side when open
   out.push(kind === 'fist' ? T([[-0.004, 0.026, -0.046], [-0.024, 0.044, -0.018], [-0.031, 0.055, 0.008], [-0.024, 0.062, 0.03]], 0.0185, 0.0125, 0.01)
     : T([[-0.002, 0.022, -0.046], [-0.012, 0.05, -0.026], [-0.016, 0.068, -0.002], [-0.014, 0.076, 0.02]], 0.0185, 0.0118, 0.012));
-  if (cuff) out.push(torus(P(0.004, 0, -0.082), A.z, cuff, 0.008 * h, 0.006));
-  return on(b, out);
+  if (!cuff) return on(b, out);
+  // a glove's cuff rides the forearm, so a cocked wrist stretches the glove instead of tearing it
+  const to = t => A.wrist.map((v, i) => v + (A.elbow[i] - v) * t), dir = A.elbow.map((v, i) => v - A.wrist[i]);
+  return [on(b, out), on('fo' + side(s), cap(to(0.0), to(0.1), cuff, cuff, 0.02), torus(to(0.1), dir, cuff - 0.003, 0.0075, 0.005))];
 }
 /** Forearm (and, with `bare`, the end of the upper arm) in skin. */
 export function forearm(S, s, r1, r2, { bare = 0, wrist = 0.03 } = {}) {

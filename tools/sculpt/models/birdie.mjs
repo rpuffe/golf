@@ -34,10 +34,11 @@ const skirt = [
 ];
 skirt[skirt.length - 2] = skirt[skirt.length - 2].flat(9).map(p => clip(p, [0, -1, 0], -hem));
 const legs = mirror(s => { const x = s * leg, k = side(s); return [
-  on('thigh' + k, cap([x, hip - 0.1, 0], [x, hip - S.TL, 0.004], 0.062, 0.05, 0.03)),
-  on('shin' + k, cap([x, hip - S.TL, 0.004], [x, 0.16, -0.006], 0.05, 0.047, 0.03), cap([x, 0.16, -0.006], [x, 0.075, 0], 0.047, 0.036, 0.03), torus([x, 0.142, -0.003], [0, 1, 0.1 * s], 0.043, 0.0125, 0.008), torus([x, 0.122, -0.003], [0.12, 1, -0.1], 0.041, 0.0115, 0.01)),
-  on('foot' + k, [ell([x, 0.044, 0.032], [0.048, 0.041, 0.09], 0.006), ell([x, 0.042, 0.082], [0.054, 0.041, 0.052], 0.03), ell([x, 0.064, -0.012], [0.042, 0.034, 0.046], 0.03),
-    ell([x, 0.011, 0.024], [0.053, 0.0125, 0.09], 0.002), ell([x, 0.011, 0.084], [0.06, 0.0125, 0.056], 0.012), mirror(q => ell([x + q * 0.018, 0.088, 0.062], [0.018, 0.011, 0.0125], 0.003, [0.35, 0, q * 0.35])), ell([x, 0.088, 0.062], [0.008, 0.008, 0.009], 0.002)].flat(3).map(p => clip(p, [0, -1, 0], 0))),
+  id(0, on('thigh' + k, cap([x, hip - 0.1, 0], [x, hip - S.TL, 0.004], 0.062, 0.05, 0.03))),
+  id(0, on('shin' + k, cap([x, hip - S.TL, 0.004], [x, 0.16, -0.006], 0.05, 0.047, 0.03), cap([x, 0.16, -0.006], [x, 0.075, 0], 0.047, 0.036, 0.03), torus([x, 0.142, -0.003], [0, 1, 0.1 * s], 0.043, 0.0125, 0.008), torus([x, 0.122, -0.003], [0.12, 1, -0.1], 0.041, 0.0115, 0.01))),
+  id(1, on('foot' + k, [ell([x, 0.044, 0.032], [0.048, 0.041, 0.09], 0.006), ell([x, 0.042, 0.082], [0.054, 0.041, 0.052], 0.03), ell([x, 0.064, -0.012], [0.042, 0.034, 0.046], 0.03)])),
+  id(2, on('foot' + k, [ell([x, 0.011, 0.024], [0.053, 0.0125, 0.09], 0.002), ell([x, 0.011, 0.084], [0.06, 0.0125, 0.056], 0.012)].map(p => clip(p, [0, -1, 0], 0)))),
+  id(3, on('foot' + k, mirror(q => ell([x + q * 0.021, 0.089, 0.066], [0.021, 0.0135, 0.0135], 0.003, [0.35, 0, q * 0.35])), ell([x, 0.088, 0.068], [0.0095, 0.0095, 0.0105], 0.002))),
 ]; });
 // the perm: rolled curls, wound round the head like a sunflower
 const N = 56, O = H(0, 0.192, -0.022), R = [0.156, 0.148, 0.148];
@@ -64,8 +65,8 @@ export default {
     { name: 'skin', mat: 'skin', cell: 0.0078, tris: [6800, 1300], soft: 0.045, shapes: [head, fine] },
     { name: 'cardigan', mat: 'cardigan', cell: 0.0105, tris: [4600, 850], soft: 0.09, shapes: cardigan },
     { name: 'skirt', mat: 'skirt', cell: 0.012, tris: [2000, 500], soft: 0.14, shapes: skirt },
-    { name: 'legs', mat: 'legs', cell: 0.0078, tris: [2600, 450], soft: 0.03, shapes: legs },
-    { name: 'hair', mat: 'hair', cell: 0.0075, tris: [6200, 800], shapes: hair },
+    idPart({ name: 'legs', mat: 'legs', cell: 0.0075, tris: [2600, 450], soft: 0.03, shapes: legs }),
+    { name: 'hair', mat: 'hair', cell: 0.0075, tris: [5400, 800], shapes: hair },
     idPart({ name: 'trim', mat: 'trim', cell: 0.0045, tris: [3400, 700], soft: 0.01, shapes: trim }),
     G.eyes,
     idPart({ name: 'bits', mat: 'bits', cell: 0.0052, tris: [1700, 350], ao: false, soft: 0.01, shapes: [G.lids(), brow(1), brow(-1)] }),

@@ -16,7 +16,7 @@ const limbs = [
   forearm(S, 1, 0.034, 0.027, { bare: 0.4, wrist: 0.026 }), forearm(S, -1, 0.034, 0.027, { bare: 0.4, wrist: 0.026 }), hand(S, -1, 'fist'),
   mirror(s => { const x = s * leg, k = side(s); return [
     on('thigh' + k, cap([x, hip - 0.06, 0], [x, knee + 0.02, 0.002], 0.048, 0.04, 0.02)),
-    on('shin' + k, ell([x, knee, 0.012], [0.041, 0.04, 0.039], 0.02), cap([x, knee - 0.02, 0], [x, 0.07, -0.002], 0.035, 0.028, 0.02), ell([x, knee - 0.06, -0.016], [0.034, 0.045, 0.03], 0.02)),
+    on('shin' + k, ell([x, knee, 0.014], [0.043, 0.042, 0.041], 0.018), cap([x, knee - 0.02, 0], [x, 0.07, -0.002], 0.035, 0.028, 0.02), ell([x, knee - 0.06, -0.016], [0.034, 0.045, 0.03], 0.02)),
   ]; }),
 ];
 const tee = [
@@ -29,7 +29,7 @@ const tee = [
 ];
 const shorts = [
   on('hips', ell([0, hip - 0.005, 0], [0.13, 0.07, 0.108])),
-  mirror(s => { const x = s * (leg + 0.004), k = side(s); return on('thigh' + k, cap([x, hip - 0.03, 0], [x, knee + 0.045, 0.004], 0.076, 0.079, 0.03), torus([x, knee + 0.035, 0.004], [0, 1, 0], 0.069, 0.0135, 0.008), ell([s * (leg + 0.066), knee + 0.095, 0.004], [0.026, 0.038, 0.045], 0.01)); }),
+  mirror(s => { const x = s * (leg + 0.004), k = side(s); return on('thigh' + k, cap([x, hip - 0.03, 0], [x, knee + 0.095, 0.004], 0.076, 0.081, 0.03), torus([x, knee + 0.078, 0.004], [0, 1, 0], 0.069, 0.0135, 0.008), ell([s * (leg + 0.066), knee + 0.125, 0.004], [0.022, 0.034, 0.042], 0.01)); }),
 ];
 const shoes = mirror(s => { const x = s * leg, k = side(s), hi = s > 0; return [
   // one sock up, one sock down
@@ -53,7 +53,7 @@ const mop = [
   tuft([[-0.004, 0.262, 0.136], [-0.012, 0.236, 0.156], [-0.028, 0.217, 0.162]], 0.018, 0.004), tuft([[0.022, 0.262, 0.134], [0.018, 0.238, 0.154], [0.006, 0.224, 0.16]], 0.015, 0.004),
 ];
 // THE BAG, taller than its owner, leaning over the left shoulder
-const B = [-0.02, 0.66, -0.25], ax = [Math.sin(0.5), Math.cos(0.5) * 0.99, -0.14], at = (h, x = 0, z = 0) => [B[0] + ax[0] * h + x * 0.88, B[1] + ax[1] * h - x * 0.48, B[2] + ax[2] * h + z];
+const B = [-0.02, 0.71, -0.25], ax = [Math.sin(0.5), Math.cos(0.5) * 0.99, -0.14], at = (h, x = 0, z = 0) => [B[0] + ax[0] * h + x * 0.88, B[1] + ax[1] * h - x * 0.48, B[2] + ax[2] * h + z];
 const cover = (n, bone, x, z, h, r) => id(n, on(bone, cap(at(0.4, x * 0.8, z * 0.8), at(h - 0.06, x, z), 0.036, 0.047, 0.004), ell(at(h, x, z), [r, r, r], 0.012)));
 const bag = [
   id(0, on('bag', drum(at(-0.46), at(0.42), 0.135, 0.03), drum(at(-0.3, 0.0, -0.075), at(0.02, 0.0, -0.075), 0.105, 0.04, 0.012), drum(at(-0.24, 0.085, -0.02), at(-0.02, 0.085, -0.02), 0.085, 0.04, 0.012))),
@@ -67,7 +67,7 @@ export default {
   bones: G.bones,
   parts: [
     { name: 'skin', mat: 'skin', cell: 0.0078, tris: [7600, 1400], soft: 0.045, shapes: [head, limbs] },
-    { name: 'tee', mat: 'tee', cell: 0.0095, tris: [2800, 600], soft: 0.07, shapes: tee },
+    { name: 'tee', mat: 'tee', cell: 0.0095, tris: [2800, 1000], soft: 0.07, shapes: tee },
     { name: 'shorts', mat: 'shorts', cell: 0.0095, tris: [1500, 350], soft: 0.05, shapes: shorts },
     idPart({ name: 'shoes', mat: 'shoes', cell: 0.0072, tris: [2100, 400], soft: 0.02, shapes: shoes }),
     { name: 'cap', mat: 'cap', cell: 0.0085, tris: [2000, 400], shapes: capG },

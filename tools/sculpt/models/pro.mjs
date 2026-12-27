@@ -15,7 +15,7 @@ const head = [
   on('torso', cap([0, sh - 0.04, -0.01], [0, sh + 0.08, 0.005], 0.094, 0.08, 0.04), mirror(s => cap([s * 0.1, sh - 0.02, -0.03], [s * 0.05, sh + 0.1, -0.02], 0.05, 0.04, 0.05))),
   on('head', cap([0, sh + 0.08, 0.005], H(0, 0.09, -0.01), 0.08, 0.084, 0.03)),
 ];
-const arms = [forearm(S, 1, 0.062, 0.04, { bare: 0.45, wrist: 0.038 }), forearm(S, -1, 0.062, 0.04, { bare: 0.45, wrist: 0.038 }), hand(S, -1, 'fist')];
+const arms = [forearm(S, 1, 0.062, 0.028, { bare: 0.45, wrist: 0.02 }), forearm(S, -1, 0.062, 0.04, { bare: 0.45, wrist: 0.038 }), hand(S, -1, 'fist')];
 
 const sleeve = s => { const k = side(s), a = arm[s]; return [
   on('delt' + k, ell(a(0.04), [0.108, 0.1, 0.106], 0.1)),
@@ -33,7 +33,7 @@ const collar = on('torso', ring([0, sh + 0.075, 0.0], 0.1, 0.018, 0.008, [0.2, 0
   tube([[s * 0.088, sh + 0.08, 0.01], [s * 0.07, sh + 0.064, 0.082], [s * 0.028, sh + 0.05, 0.12]], 0.02, 0.0145, 0.012),
   tube([[s * 0.092, sh + 0.062, 0.05], [s * 0.08, sh + 0.046, 0.112], [s * 0.074, sh + 0.008, 0.15]], 0.021, 0.0105, 0.03), tube([[s * 0.04, sh + 0.05, 0.118], [s * 0.066, sh + 0.02, 0.144]], 0.0165, 0.013, 0.03)]));
 const trousers = [
-  on('hips', ell([0, hip + 0.01, 0], [0.163, 0.095, 0.13]), cap([0, hip + 0.055, 0], [0, hip + 0.085, 0], 0.13, 0.13, 0.04)),
+  on('hips', ell([0, hip + 0.01, 0], [0.163, 0.095, 0.13]), clip(cap([0, hip + 0.055, 0], [0, hip + 0.085, 0], 0.13, 0.13, 0.04), [0, 1, 0], hip + 0.098)),
   mirror(s => { const k = side(s); return [
     on('thigh' + k, ell([s * (leg - 0.01), hip - 0.02, -0.03], [0.088, 0.095, 0.1], 0.05), cap([s * leg, hip - 0.03, 0], [s * leg, hip - S.TL, 0.008], 0.088, 0.068, 0.04)),
     on('shin' + k, cap([s * leg, hip - S.TL, 0.008], [s * leg, 0.115, -0.006], 0.068, 0.058, 0.03), torus([s * leg, 0.108, -0.004], [0, 1, 0.14], 0.05, 0.0155, 0.014), torus([s * leg, 0.147, 0.002], [0.05 * s, 1, -0.16], 0.049, 0.0135, 0.02)),
@@ -64,7 +64,7 @@ export default {
     { name: 'visor', mat: 'visor', cell: 0.0075, tris: [1300, 250], shapes: visor },
     G.eyes,
     idPart({ name: 'bits', mat: 'bits', cell: 0.0052, tris: [2200, 400], ao: false, soft: 0.01, shapes: [G.lids(), brow(1), brow(-1)] }),
-    { name: 'fistL', mat: 'glove', cell: 0.0078, tris: [1900, 250], ao: 'self', shapes: hand(S, 1, 'fist', { r: 1.06, cuff: 0.036 }) },
-    { name: 'openL', mat: 'glove', cell: 0.0078, tris: [1900, 250], ao: 'self', shapes: hand(S, 1, 'open', { r: 1.06, cuff: 0.036 }) },
+    { name: 'fistL', mat: 'glove', cell: 0.0078, tris: [1900, 250], ao: 'self', soft: 0.05, shapes: hand(S, 1, 'fist', { r: 1.06, cuff: 0.0445 }) },
+    { name: 'openL', mat: 'glove', cell: 0.0078, tris: [1900, 250], ao: 'self', soft: 0.05, shapes: hand(S, 1, 'open', { r: 1.06, cuff: 0.0445 }) },
   ],
 };

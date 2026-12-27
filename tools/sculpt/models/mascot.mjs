@@ -1,5 +1,5 @@
 // The Mascot: a sweaty human in a giant golf-ball suit, looking out through its mouth.
-import { golfer, hand, forearm, along, on, id, idPart, side, torus, carve, clip, cap, ell, ring, tube, mirror } from './_golfer.mjs';
+import { golfer, hand, forearm, along, on, id, idPart, side, torus, carve, clip, cap, ell, ring, slab, tube, mirror } from './_golfer.mjs';
 const G = golfer('mascot'), { S, H } = G, hip = S.hipY, sh = hip + S.sY, leg = S.legGap, knee = hip - S.TL, [ex, ey] = S.face.eye;
 const arm = { 1: along(S, 1), [-1]: along(S, -1) };
 const BR = 0.4, C = H(0, 0.39, 0);
@@ -13,7 +13,7 @@ const ball = [
 const human = [
   on('head', ell(H(0, 0.235, 0.16), [0.135, 0.12, 0.105]), mirror(s => ell(H(s * ex, ey, 0.24), [0.042, 0.038, 0.028], 0.02)), tube([H(0, 0.245, 0.27), H(0, 0.208, 0.3)], 0.013, 0.02, 0.02), ell(H(0, 0.2, 0.306), [0.028, 0.024, 0.026], 0.012), mirror(s => ell(H(s * 0.024, 0.194, 0.292), [0.014, 0.013, 0.016], 0.008))),
   mirror(s => on('cheek' + side(s), ell(H(s * 0.068, 0.178, 0.23), [0.046, 0.036, 0.04], 0.03))),
-  forearm(S, 1, 0.048, 0.034, { bare: 0.4, wrist: 0.034 }), forearm(S, -1, 0.048, 0.034, { bare: 0.4, wrist: 0.034 }),
+  forearm(S, 1, 0.048, 0.03, { bare: 0.4, wrist: 0.026 }), forearm(S, -1, 0.048, 0.034, { bare: 0.4, wrist: 0.034 }),
 ];
 const kit = [
   on('hips', ell([0, hip + 0.01, 0], [0.19, 0.1, 0.158])),
@@ -33,12 +33,12 @@ const shoes = mirror(s => { const x = s * leg, k = side(s); return [
 ]; });
 const E = G.bones.pupL, top = H(0, 0.785, 0);
 const extras = [
-  id(0, on('head', mirror(s => ell([s * E[0], E[1], E[2] - 0.012], [0.104, 0.112, 0.07], 0)))),
-  id(4, on('head', mirror(s => torus([s * 0.15, E[1] + 0.012, 0.316], [s * 0.41, 0.41, 0.81], 0.1, 0.0135, 0)))),
-  id(1, on('pupL', ell([E[0] - 0.012, E[1] - 0.014, E[2] + 0.04], [0.054, 0.062, 0.03], 0))), id(1, on('pupR', ell([-E[0] + 0.012, E[1] - 0.014, E[2] + 0.04], [0.054, 0.062, 0.03], 0))),
+  id(0, on('head', mirror(s => ell([s * E[0], E[1], E[2] - 0.015], [0.106, 0.114, 0.085], 0)))),
+  id(4, on('head', mirror(s => torus([s * 0.158, C[1] + 0.158, 0.322], [s * 0.41, 0.41, 0.81], 0.1, 0.0145, 0)))),
+  id(1, on('pupL', ell([E[0] - 0.012, E[1] - 0.014, E[2] + 0.047], [0.054, 0.062, 0.03], 0))), id(1, on('pupR', ell([-E[0] + 0.012, E[1] - 0.014, E[2] + 0.047], [0.054, 0.062, 0.03], 0))),
   // a flag planted on top, and the foam collar the head rests on
   id(2, on('head', cap([0, top[1] - 0.02, 0], [0, top[1] + 0.19, 0], 0.0075, 0.0065, 0), ell([0, top[1] + 0.195, 0], [0.013, 0.013, 0.013], 0.002))),
-  id(3, on('head', [0, 1, 2, 3].map(i => ell([0.022 + i * 0.026, top[1] + 0.146 + Math.sin(i * 1.5) * 0.004, Math.sin(i * 1.4) * 0.011], [0.022, 0.043 - i * 0.0085, 0.0085], 0.014)))),
+  id(3, on('head', clip(clip(slab([0.066, top[1] + 0.143, 0], [0.066, 0.05, 0.0095], 0.009, 0), [0.36, 1, 0], top[1] + 0.194), [0.36, -1, 0], -(top[1] + 0.092)))),
   id(0, on('torso', Array.from({ length: 14 }, (_, i) => { const a = i / 14 * Math.PI * 2; return ell([Math.sin(a) * 0.112, sh + 0.012, Math.cos(a) * 0.105], [0.034, 0.026, 0.034], 0.012); }))),
 ];
 const B = G.bones.browL, brow = s => id(1, on('brow' + side(s), tube([[-0.03, 0.002], [0, 0.007], [0.032, -0.006]].map(([x, y]) => [s * (B[0] + x), B[1] + y, B[2] - 0.022 - (x + 0.02) ** 2 * 5]), 0.0095, 0.006, 0.01)));
@@ -52,8 +52,8 @@ export default {
     idPart({ name: 'extras', mat: 'extras', cell: 0.0075, tris: [3600, 700], soft: 0.01, ao: 'self', shapes: extras }),
     G.eyes,
     idPart({ name: 'bits', mat: 'bits', cell: 0.0045, tris: [1500, 350], ao: false, soft: 0.01, shapes: [G.lids(), brow(1), brow(-1)] }),
-    { name: 'fistR', mat: 'glove', cell: 0.0095, tris: [2000, 300], ao: 'self', shapes: hand(S, -1, 'fist', { r: 1.14, cuff: 0.05 }) },
-    { name: 'fistL', mat: 'glove', cell: 0.0095, tris: [2000, 300], ao: 'self', shapes: hand(S, 1, 'fist', { r: 1.14, cuff: 0.05 }) },
-    { name: 'openL', mat: 'glove', cell: 0.0095, tris: [2000, 300], ao: 'self', shapes: hand(S, 1, 'open', { r: 1.14, cuff: 0.05 }) },
+    { name: 'fistR', mat: 'glove', cell: 0.0095, tris: [2000, 300], ao: 'self', soft: 0.05, shapes: hand(S, -1, 'fist', { r: 1.14, cuff: 0.054 }) },
+    { name: 'fistL', mat: 'glove', cell: 0.0095, tris: [2000, 300], ao: 'self', soft: 0.05, shapes: hand(S, 1, 'fist', { r: 1.14, cuff: 0.054 }) },
+    { name: 'openL', mat: 'glove', cell: 0.0095, tris: [2000, 300], ao: 'self', soft: 0.05, shapes: hand(S, 1, 'open', { r: 1.14, cuff: 0.054 }) },
   ],
 };

@@ -26,15 +26,15 @@ export const SPECS = {
     face: { eye: [0.07, 0.19, 0.137], eyeR: 0.046, lid: -0.4, lidTilt: -0.16, brow: [0.072, 0.262, 0.168], mouth: [0, 0.066, 0.05], open: 0.06, curve: 0.8, palm: [0.02, 0.18, 0.24], tip: [0.1, 0.24, 0.2] },
   },
   kid: {
-    hipY: 0.4, hipW: 0.135, sY: 0.27, sX: 0.13, legGap: 0.072, UA: 0.185, FA: 0.165, hand: 0.98, neck: 0.035,
+    hipY: 0.45, hipW: 0.135, sY: 0.27, sX: 0.13, legGap: 0.084, UA: 0.185, FA: 0.165, hand: 0.98, neck: 0.035,
     tilt: 0.36, club: 0.62, hunch: 0, stance: 0.05, jump: 0.3, idle: 'shoulder', strap: [0.055, 0.215, 0.142],
-    extra: { bag: ['torso', [-0.02, 0.66, -0.25]], pomA: ['bag', [0.2485, 1.022, -0.263]], pomB: ['bag', [0.185, 1.057, -0.293]], pomC: ['bag', [0.24, 1.027, -0.378]] },
+    extra: { bag: ['torso', [-0.02, 0.71, -0.25]], pomA: ['bag', [0.2485, 1.072, -0.263]], pomB: ['bag', [0.185, 1.107, -0.293]], pomC: ['bag', [0.24, 1.077, -0.378]] },
     cheer: { style: 'star', P: 0.7, tuck: 0.3 }, sulk: 'stomp',
     run: { lean: 0.24, stride: 1.12, cad: 1.28, bounce: 0.12, arm: 1.3, sway: 0, knee: 1.15, flail: 0.1, out: 0.05 },
-    face: { eye: [0.072, 0.165, 0.128], eyeR: 0.054, lid: -0.62, lidTilt: 0, brow: [0.08, 0.24, 0.182], mouth: [0, 0.052, 0.062], open: 0.55, curve: 1, palm: [0.02, 0.17, 0.24], tip: [0.1, 0.24, 0.2] },
+    face: { eye: [0.072, 0.165, 0.128], eyeR: 0.054, lid: -0.74, lidTilt: 0.06, brow: [0.08, 0.24, 0.182], mouth: [0, 0.052, 0.062], open: 0.55, curve: 1, palm: [0.02, 0.17, 0.24], tip: [0.1, 0.24, 0.2] },
   },
   bogey: {
-    hipY: 0.98, hipW: 0.15, sY: 0.52, sX: 0.17, legGap: 0.09, UA: 0.33, FA: 0.31, hand: 1.14, neck: 0.17,
+    hipY: 0.98, hipW: 0.15, sY: 0.52, sX: 0.17, legGap: 0.118, UA: 0.33, FA: 0.31, hand: 1.14, neck: 0.17,
     tilt: 0.55, club: 1.02, hunch: -0.06, stance: 0.04, jump: 0.16, idle: 'posh',
     extra: { tash: ['head', [0, 1.79, 0.14]] },
     cheer: { style: 'click', P: 0.95, tuck: 0.2 }, sulk: 'huff',
@@ -44,7 +44,7 @@ export const SPECS = {
   mascot: {
     hipY: 0.6, hipW: 0.2, sY: 0.37, sX: 0.2, legGap: 0.105, UA: 0.26, FA: 0.24, hand: 1.5, neck: 0.03,
     tilt: 0.4, club: 0.86, hunch: 0, stance: 0.09, jump: 0.32, idle: 'wave',
-    extra: { pupL: ['head', [0.14, 1.53, 0.31]], pupR: ['head', [-0.14, 1.53, 0.31]] },
+    extra: { pupL: ['head', [0.14, 1.53, 0.335]], pupR: ['head', [-0.14, 1.53, 0.335]] },
     cheer: { style: 'spin', P: 0.78, tuck: 0.4 }, sulk: 'droop',
     run: { lean: 0.16, stride: 0.85, cad: 1.12, bounce: 0.1, arm: 1.4, sway: 0.16, knee: 1, out: 0.16 },
     face: { eye: [0.052, 0.235, 0.265], eyeR: 0.034, lid: -0.4, lidTilt: -0.2, brow: [0.054, 0.286, 0.295], mouth: null, open: 0, curve: 0, palm: [0.02, 0.3, 0.5], tip: [0.1, 0.4, 0.4] },

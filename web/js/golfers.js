@@ -58,7 +58,7 @@ function drawn(color, { uniforms = {}, declare = '', pattern = '', ...opt }) {
       .replace('void main() {', `${DRAW}${declare}\nvoid main() {`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (gR >= 0.0) roughnessFactor = gR;')
       .replace('#include <clearcoat_normal_fragment_begin>', `{ vec3 vp = -vViewPosition, sx = dFdx(vp), sy = dFdy(vp), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1) * faceDirection;
-        vec3 gr = sign(det) * (dFdx(gH) * r1 + dFdy(gH) * r2); normal = normalize(abs(det) * normal - gr); }\n#include <clearcoat_normal_fragment_begin>`)
+        gH *= 1.0 - smoothstep(0.008, 0.016, px); vec3 gr = sign(det) * (dFdx(gH) * r1 + dFdy(gH) * r2); normal = normalize(abs(det) * normal - gr); }\n#include <clearcoat_normal_fragment_begin>`)
       .replace('#include <lights_physical_fragment>', 'totalEmissiveRadiance += gE;\n#include <lights_physical_fragment>');
   };
   // three's clone() drops shader hooks, and main.js clones materials to ghost a friend
@@ -85,7 +85,7 @@ function mouth(S, { lip, gap = 0, teeth = 0.02, deep = 0.055, curl = 0.03, lipW 
     float d = max(max(my - top, bot - my), over) ;
     float lipB = ${n3(lipW)} * (0.35 + 0.65 * sqrt(a)), under = my < (top + bot) * 0.5 ? 1.35 : 1.0, ld = length(vec2(max(0.0, d), over)) / (lipB * under);
     float lipM = (1.0 - smoothstep(0.75, 1.1, ld)) * (1.0 - smoothstep(0.0, 0.3, over / hw * 6.0));
-    col = mix(col, ${hex(lip)}, lipM * 0.75); gH += 0.0028 * sqrt(max(0.0, 1.0 - (ld - 0.5) * (ld - 0.5) * 4.0)) * lipM; gR = mix(0.55, 0.36, lipM);
+    col = mix(col, ${hex(lip)}, lipM * 0.75); gH += 0.0028 * sqrt(max(0.0, 1.0 - (ld - 0.5) * (ld - 0.5) * 4.0)) * lipM * close(35.0); gR = mix(0.55, 0.36, lipM);
     // creases where the cheeks bunch up at the corners
     float cr = length(vec2((abs(mx) - hw * 1.1) * 1.6, my - top + 0.002)); gH -= 0.003 * exp(-cr * cr * 9000.0) * max(0.0, uMouth.z);
     float im = inside(d);
@@ -100,7 +100,7 @@ function mouth(S, { lip, gap = 0, teeth = 0.02, deep = 0.055, curl = 0.03, lipW 
       vec3 tooth = ${hex(0xfffbf2)} * (1.0 - 0.16 * seam) * (1.0 - 0.38 * smoothstep(0.55, 1.0, abs(u))) * (0.72 + 0.28 * smoothstep(0.0, 0.006, tq));
       ${gap ? `tm *= 1.0 - inside(abs(q.x) - ${n3(gap)});` : ''}
       vec3 mc = mix(inn, tooth, tm);
-      gE += tooth * tm * 0.22 * im; gR = mix(gR, 0.18, im * tm);
+      gE += tooth * tm * 0.22 * im; gR = mix(gR, mix(0.5, 0.18, tm), im); gH *= 1.0 - im;
       col = mix(col, mc, im);
     }
   }`;
@@ -114,7 +114,7 @@ function skin(S, color, { blush = 0xd9604a, rosy = 0.35, lip, marks = '', mouthO
     float ros = blob(f, ${v3(ex * 1.25, ey - 0.075, ez)}, 0.036) + 0.9 * blob(f, ${v3(0, ey - 0.066, ez + 0.09)}, 0.024) + 0.8 * step(0.0, f.y) * smoothstep(0.03, 0.06, f.x - ${n3(ex + 0.05)}) * step(f.z, 0.05);
     col = mix(col, ${hex(blush)}, clamp(ros, 0.0, 1.0) * ${n3(rosy)});
     col *= 1.0 - 0.28 * blob(f, ${v3(ex, ey - 0.002, ez + 0.03)}, 0.05);
-    gH += 0.00035 * noise(p * 420.0) * close(200.0);
+    gH += 0.00035 * noise(p * 420.0) * close(200.0); gE += col * 0.07;   // light through skin, so a face against the sun still reads
     ${marks}
     ${S.face.mouth ? mouth(S, { lip, ...mouthOpt }) : ''}` });
 }
@@ -132,9 +132,10 @@ function eyeball(S, iris, { r = 0.62, pupil = 0.3, white = 0xfffaf2 } = {}) {
 }
 // Lids and brows (and whatever hair shares their part): paint ids.
 const bits = (S, skinHex, hairHex, more = '') => drawn(0xffffff, { rough: 0.6, fuzz: 0.3, pattern: `${PART}
-    if (part == 0) { float ly = length(p.xy - vec2(sign(p.x) * ${n3(S.face.eye[0])}, ${n3(S.hipY + S.sY + S.neck + S.face.eye[1])})); col = ${hex(skinHex)} * 0.86; }
+    if (part == 0) { col = ${hex(skinHex)} * 0.92; }
     else if (part == 1) { col = ${hex(hairHex)} * (0.8 + 0.4 * noise(p * vec3(60.0, 260.0, 60.0))); gH += 0.0012 * noise(p * vec3(90.0, 420.0, 90.0)) * close(420.0); }
-    ${more}` });
+    ${more}
+    float lash = p.y - ${n3(S.hipY + S.sY + S.neck + S.face.eye[1] + S.face.eyeR * 1.14 * LID_GAP)}; if (part == 0) col = mix(col, ${hex(shade(hairHex, 0.35))}, inside(lash - 0.0042) * step(-0.01, lash) * 0.85);` });
 const hair = (color, scale = 1, amp = 0.0022, more = '') => drawn(color, { rough: 0.62, fuzz: 0.45, pattern: `
     float strand = noise(p * vec3(170.0, 60.0, 170.0) * ${n3(scale)}); col *= 0.72 + 0.5 * strand; gH += ${n3(amp)} * strand * close(${n3(170 * scale)}); ${more}` });
 
@@ -169,7 +170,7 @@ const COSTUMES = {
         trousers: drawn(0xf1e6cd, { rough: 0.82, fuzz: 0.3, pattern: `
           float ax = abs(p.x), belt = band(p.y, ${n3(hip + 0.075)}, 0.0235), below = ${n3(hip)} - p.y;
           col *= 0.95 + 0.1 * noise(p * 12.0);
-          float crease = exp(-pow((ax - ${n3(S.legGap)}) / 0.008, 2.0)) * step(0.05, below); gH += 0.004 * crease * step(0.0, p.z);
+          float crease = exp(-pow((ax - ${n3(S.legGap)}) / 0.008, 2.0)) * smoothstep(0.06, 0.2, below); gH += 0.004 * crease * step(0.0, p.z);
           gH += (0.012 * smoothstep(0.02, 0.12, below) * (1.0 - smoothstep(0.12, 0.3, below)) + 0.014 * smoothstep(0.38, 0.6, below) + 0.004) * folds(p, vec3(13.0, 21.0, 13.0));
           gH += 0.0004 * sin(p.x * 700.0 + p.y * 700.0) * close(110.0);
           float buckle = max(abs(p.x) - 0.033, abs(p.y - ${n3(hip + 0.075)}) - 0.025), hole = max(abs(p.x) - 0.021, abs(p.y - ${n3(hip + 0.075)}) - 0.014), gold = inside(buckle) * (1.0 - inside(hole) * (1.0 - band(p.y, ${n3(hip + 0.075)}, 0.003))) * step(0.0, p.z);
@@ -189,7 +190,7 @@ const COSTUMES = {
           gH -= 0.0008 * ridge((fract(p.z * 45.0) - 0.5) / 45.0, 0.0015) * step(0.16, p.z);` }),
         eye: eyeball(S, 0x7a4a1e), bits: bits(S, sk, 0x1c120e),
         glove: drawn(0xfdfaf3, { rough: 0.62, fuzz: 0.3, pattern: `
-          vec3 q = p - ${v3(A.wrist)}; float cuff = dot(q, ${v3(A.z)}); col *= 0.95 + 0.08 * noise(p * 90.0); gH += 0.001 * noise(p * vec3(60.0)) + 0.0006 * noise(p * 300.0);
+          vec3 q = p - ${v3(A.wrist)}; float cuff = dot(q, ${v3(A.z)}); col *= 0.95 + 0.08 * noise(p * 90.0); gH += 0.0003 * noise(p * 300.0) * close(150.0);
           col = mix(col, ${hex(polo)}, band(cuff, 0.012, 0.007));` }),
       },
     };
@@ -217,13 +218,13 @@ const COSTUMES = {
           float cable = max(exp(-pow((fract(around / 0.075) * 0.075 - 0.0375 - tw) / 0.0075, 2.0)), exp(-pow((fract(around / 0.075) * 0.075 - 0.0375 + tw) / 0.0075, 2.0)) * (0.75 + 0.25 * sin(run * 190.0)));
           float stitch = abs(sin(around * 520.0 + sin(run * 520.0) * 0.6)) * abs(sin(run * 420.0)), rib = pow(abs(sin(around * 210.0)), 0.7);
           float front = step(0.0, p.z) * (1.0 - arm), plk = inside(abs(p.x) - 0.024) * front * inside(${n3(hip + 0.03)} - p.y);
-          float relief = mix(mix(0.0042 * cable * (1.0 - plk) + 0.0011 * stitch * close(85.0), 0.0032 * rib, cuff), 0.002 * abs(sin(p.y * 330.0)), plk);
+          float relief = mix(mix(0.0042 * cable * (1.0 - plk) * close(45.0) + 0.0011 * stitch * close(85.0), 0.0032 * rib, cuff), 0.002 * abs(sin(p.y * 330.0)), plk);
           gH += relief + 0.006 * folds(p, vec3(15.0, 9.0, 15.0));
           col *= mix(0.8 + 0.24 * cable + 0.08 * stitch, 0.8 + 0.25 * rib, cuff);
           col = mix(col, ${hex(shade(wool, 0.72))} * (0.85 + 0.2 * rib), cuff); col = mix(col, ${hex(cream)} * (0.88 + 0.12 * abs(sin(p.y * 330.0))), plk);
           float neck = inside(${n3(sh + 0.012)} - p.y - max(0.0, p.z) * 0.33) * inside(length(p.xz) - 0.115); col = mix(col, ${hex(cream)}, neck);
           // roses on the pockets
-          vec2 r = vec2(m.x - 0.128, y - 0.165); float q = length(r), pet = inside(q - 0.0165 - 0.0035 * cos(atan(r.y, r.x) * 5.0)) * front; float leaf = inside(length(vec2(abs(r.x) - 0.021, r.y + 0.012) * vec2(0.8, 1.4)) - 0.0115) * front;
+          vec2 r = vec2(m.x - 0.125, y - 0.15) * 0.62; float q = length(r), pet = inside(q - 0.0165 - 0.0035 * cos(atan(r.y, r.x) * 5.0)) * front; float leaf = inside(length(vec2(abs(r.x) - 0.021, r.y + 0.012) * vec2(0.8, 1.4)) - 0.0115) * front;
           col = mix(col, ${hex(0x5f9a5a)}, leaf); col = mix(col, ${hex(0xd8405a)} * (0.75 + 0.4 * abs(sin(q * 420.0 + atan(r.y, r.x)))), pet); gH += 0.0025 * smoothstep(0.018, 0.008, q) * front;` }),
         skirt: drawn(0x6b4a86, { rough: 0.88, fuzz: 0.45, pattern: `
           float an = atan(p.x, p.z), pl = an / 6.28318 * 22.0, fp = fract(pl), y = p.y - ${n3(hem)};
@@ -236,16 +237,15 @@ const COSTUMES = {
           float deep = smoothstep(0.0, 0.1, ${n3(hip - 0.02)} - p.y); gH += 0.011 * deep * (smoothstep(0.0, 0.85, fp) - smoothstep(0.88, 1.0, fp)); col *= 1.0 - 0.35 * deep * smoothstep(0.86, 0.97, fp);
           gH += 0.002 * ridge(y - 0.012, 0.002);` }),
         legs: drawn(0xffffff, { rough: 0.8, fuzz: 0.35, pattern: `
-          float ax = abs(p.x) - ${n3(S.legGap)}, sock = inside(p.y - 0.152), shoe = inside(p.y - 0.082 + step(0.03, p.z) * -0.03 + (0.03 - p.z) * step(p.z, 0.03) * 0.15), sole = inside(p.y - 0.0225);
+          ${PART} float ax = abs(p.x) - ${n3(S.legGap)}, sock = inside(p.y - 0.152);
           col = ${hex(0xdba98a)} * (0.92 + 0.1 * noise(p * 40.0)); gH += 0.002 * noise(p * vec3(30.0, 60.0, 30.0));
-          float rib = abs(sin(atan(ax, p.z) * 13.0)); col = mix(col, ${hex(0xfff6e8)} * (0.8 + 0.2 * rib), sock); gH += 0.002 * rib * sock * (1.0 - shoe);
-          col = mix(col, ${hex(0xd23a48)}, shoe); gR = mix(0.8, 0.28, shoe); float bow = shoe * step(0.076, p.y) * step(0.04, p.z); col = mix(col, ${hex(cream)}, bow * 0.95);
-          col = mix(col, ${hex(0x6a3a26)}, sole); gR = mix(gR, 0.8, sole); gH -= 0.0012 * ridge(p.y - 0.0225, 0.002);` }),
+          float rib = abs(sin(atan(ax, p.z) * 13.0)); col = mix(col, ${hex(0xfff6e8)} * (0.8 + 0.2 * rib), sock); gH += 0.002 * rib * sock;
+          if (part == 1) { col = ${hex(0xd23a48)}; gR = 0.26; gH -= 0.0014 * ridge(p.z - 0.075 + ax * ax * 9.0, 0.002); } else if (part == 2) { col = ${hex(0x6a3a26)}; gR = 0.8; } else if (part == 3) { col = ${hex(cream)}; gR = 0.5; gH += 0.001 * sin(ax * 900.0) * close(140.0); }` }),
         hair: hair(0xd8d2ec, 0.8, 0.0035, `col = mix(${hex(0x9d92c4)}, col, 0.35 + 0.65 * vTint.a);`),
         trim: drawn(0xffffff, { rough: 0.2, fuzz: 0.12, pattern: `${PART}
           if (part == 1) { col = ${hex(0xe02a30)}; gE += ${hex(0xff5040)} * 0.04; gR = 0.16; } else if (part == 2) { float fr = clamp(dot(normalize(vViewPosition), normalize(vNormal)), 0.0, 1.0); col = mix(${hex(0xf0c8d8)}, ${hex(0xfffaf0)}, fr); gE += vec3(0.05); gR = 0.22; }
           else { col = ${hex(0xc83a56)}; gR = 0.3; vec2 h = abs(vec2(p.x, fract((p.y - ${n3(hip + 0.225)}) / 0.075 + 0.5) * 0.075 - 0.0375)) - 0.0042; col *= 1.0 - 0.7 * inside(length(h) - 0.0018); }` }),
-        eye: eyeball(S, 0x3f8f78, { r: 0.6, pupil: 0.28 }), bits: bits(S, sk, 0xb9b0d6, `if (part == 0) { col = mix(${hex(sk)} * 0.86, ${hex(0x8fa8dc)}, 0.45 * step(${n3(hy + ey)}, p.y)); }`),
+        eye: eyeball(S, 0x3f8f78, { r: 0.6, pupil: 0.28 }), bits: bits(S, sk, 0xb9b0d6, `if (part == 0) { col = mix(${hex(sk)} * 0.9, ${hex(0x8fa8dc)}, 0.45 * step(${n3(hy + ey)}, p.y)); }`),
       },
     };
   },
@@ -276,7 +276,7 @@ const COSTUMES = {
           float ax = abs(p.x), side = abs(ax - ${n3(S.legGap + 0.004)}), y = p.y - ${n3(knee)}; col *= 0.85 + 0.25 * noise(p * vec3(90.0, 30.0, 90.0)) ;
           float tw = sin((p.x + p.y + p.z) * 1100.0); gH += 0.0004 * tw * close(180.0); gH += 0.012 * folds(p, vec3(15.0, 12.0, 15.0));
           col = mix(col, ${hex(0x86acd8)}, inside(y - 0.05)); float st = ridge(y - 0.056, 0.0014) + ridge(ax - 0.004, 0.0014) * step(0.0, p.z) * step(${n3(hip - 0.07 - knee)}, y); gH -= 0.0014 * st; col = mix(col, ${hex(0xf0b050)}, clamp(st, 0.0, 1.0) * step(0.4, fract(atan(p.x, p.z) * 30.0 + p.y * 90.0)) * close(90.0) * 0.8);
-          float pk = ridge(p.y - ${n3(knee + 0.118)}, 0.0016) * step(${n3(S.legGap + 0.05)}, ax); gH -= 0.002 * pk; col *= 1.0 - 0.35 * pk;` }),
+` }),
         shoes: drawn(0xffffff, { rough: 0.6, fuzz: 0.25, pattern: `${PART} float ax = p.x - sign(p.x) * ${n3(S.legGap)};
           if (part == 1) { float rib = abs(sin(atan(ax, p.z) * 14.0)); col = ${hex(0xfbf8f0)} * (0.82 + 0.18 * rib); gH += 0.002 * rib; col = mix(col, ${hex(team)}, step(0.0, p.x) * (band(p.y, 0.142, 0.005) + band(p.y, 0.126, 0.005))); }
           else if (part == 0) { col = ${hex(team)} * (0.9 + 0.2 * noise(p * 60.0)); float toe = inside(0.118 - p.z); col = mix(col, ${hex(0xfaf6ea)}, toe); gH -= 0.0014 * ridge(p.z - 0.118, 0.002);
@@ -298,7 +298,7 @@ const COSTUMES = {
           else if (part == 2) { col = ${hex(0x4a2c1c)} * (0.8 + 0.4 * noise(p * 50.0)); gH += 0.0008 * noise(p * 160.0); gR = 0.5; }
           else if (part == 3) { col = ${hex(0xd4dae2)}; gR = 0.2; gE += vec3(0.02); }
           else { vec3 w = part == 4 ? ${hex(0x2f8fe8)} : part == 5 ? ${hex(0xffd23c)} : ${hex(0x3fb868)}; float pom = step(${n3(0.555)}, h); float yarn = noise(p * 85.0) * 0.6 + noise(p * 190.0) * 0.4, rib = band(fract(h * 21.0), 0.5, 0.25);
-            col = mix(mix(w, ${hex(0xfff6e4)}, rib), w * (0.6 + 0.7 * yarn), pom); gH += pom * 0.011 * yarn + (1.0 - pom) * 0.0012 * abs(sin(h * 500.0)); gR = 0.95; }` }),
+            col = mix(mix(w, ${hex(0xfff6e4)}, rib), w * (0.6 + 0.7 * yarn), pom); gH += pom * 0.005 * yarn + (1.0 - pom) * 0.0012 * abs(sin(h * 500.0)); gR = 0.95; }` }),
         eye: eyeball(S, 0x4a9a4a, { r: 0.6, pupil: 0.32 }),
         bits: bits(S, sk, ginger, `if (part == 1) { float st = noise(p * vec3(120.0, 34.0, 120.0)); col = ${hex(ginger)} * (0.62 + 0.75 * st); gH += 0.004 * st * close(120.0); }`),
       },
@@ -335,8 +335,7 @@ const COSTUMES = {
           float body = (1.0 - head) * (1.0 - below); gH += 0.011 * folds(p, vec3(13.0, 9.0, 13.0)) * (1.0 - head) + 0.012 * below * folds(p, vec3(18.0, 5.0, 18.0)) * smoothstep(${n3(knee + 0.12)}, ${n3(knee - 0.06)}, p.y);
           // suede elbow patches and the back seam
           vec3 el = m - ${v3(bindArm(S, 1).elbow)}; float patchd = length(el * vec3(1.0, 0.8, 1.0) - vec3(0.02, 0.0, -0.03)) - 0.052; float pm = inside(patchd) * step(p.z, 0.02) * body; col = mix(col, ${hex(0x6b4226)} * (0.85 + 0.3 * noise(p * 120.0)), pm); gH -= 0.0014 * body * ridge(patchd + 0.005, 0.0016) * step(p.z, 0.02);
-          gH -= 0.002 * body * ridge(p.x, 0.002) * step(p.z, -0.02); col *= 1.0 - 0.3 * below * inside(p.y - ${n3(knee - 0.094)});
-          float pk = ridge(max(abs(p.y - ${n3(hy + 0.4)}), 0.0), 0.002) * 0.0; gH += pk;` }),
+          gH -= 0.002 * body * ridge(p.x, 0.002) * step(p.z, -0.02); col *= 1.0 - 0.3 * below * inside(p.y - ${n3(knee - 0.094)});` }),
         vest: drawn(0xffffff, { rough: 0.5, fuzz: 0.3, pattern: `${PART} float y = p.y - ${n3(but)};
           if (part == 0) { vec2 q = vec2(p.x, p.y); vec2 g = fract(vec2(q.x + q.y, q.x - q.y) * 30.0) - 0.5; float dm = smoothstep(0.5, 0.42, max(abs(g.x), abs(g.y))), pip = inside((length(g) - 0.16) / 30.0); col = ${hex(silk)} * (0.78 + 0.26 * dm); col = mix(col, ${hex(0xf0c860)}, pip * 0.75); gH += 0.0012 * dm;
             gH -= 0.002 * ridge(p.x - 0.012, 0.0016); gR = 0.42; }
@@ -375,7 +374,7 @@ const COSTUMES = {
             vec2 cc = floor(iB * vec2(ph, c - (1.0 - 1.0 / N))); float d = 8.0;
             for (int s = 0; s < 4; s++) { vec2 uv = vec2(float(s - 2 * (s / 2)), float(s / 2)); float i = clamp(dot(F, uv + cc), 0.0, N - 1.0), f = TAU * fract(i * PHI), ct = 1.0 - (2.0 * i + 1.0) / N, st = sqrt(1.0 - ct * ct); d = min(d, length(n - vec3(cos(f) * st, sin(f) * st, ct))); } return d; }`, pattern: `
           vec3 c = p - ${v3(0, hy + 0.39, 0.01)}; float R = length(c); vec3 n = normalize(c).xzy; float d = dimple(n, 190.0), onBall = smoothstep(0.392, 0.396, R) * step(R, 0.4035);
-          float dent = max(0.0, 1.0 - d * d * 95.0); dent *= dent * 0.5 + 0.5; gH -= 0.013 * dent * onBall; col *= 1.0 - 0.1 * dent * onBall;
+          float dent = max(0.0, 1.0 - d * d * 95.0); dent *= dent * 0.5 + 0.5; gH -= 0.013 * dent * onBall * close(12.0); col *= 1.0 - 0.1 * dent * onBall;
           float in1 = step(R, 0.391) * step(0.0, c.z); col = mix(col, ${hex(0x3a1016)}, in1);
           vec2 mq = vec2(c.x / 0.205, p.y - ${n3(hy + 0.315)}); float md = max(mq.y - 0.05 * mq.x * mq.x, -0.17 * sqrt(max(0.0, 1.0 - mq.x * mq.x)) - mq.y); float lip = max(inside(0.4035 - R), inside(md - 0.012) * step(0.365, R) * step(abs(mq.x), 1.08)); col = mix(col, ${hex(0xd8323a)}, lip * step(0.2, c.z)); gR = mix(0.3, 0.45, lip);
           col = mix(col, ${hex(0xff8a7a)}, 0.6 * onBall * smoothstep(0.075, 0.05, length(vec3(abs(c.x), c.yz) - ${v3(0.262, -0.045, 0.296)})));
@@ -394,8 +393,8 @@ const COSTUMES = {
           vec2 q = vec2(p.x * sign(p.z), y - 0.165) / 0.062; float one = min(max(abs(q.x + 0.62) - 0.17, abs(q.y) - 0.82), length(max(abs(q - vec2(-0.86, 0.52)) - vec2(0.12, 0.1), 0.0)) - 0.06), top8 = abs(length((q - vec2(0.42, 0.4)) * vec2(1.0, 1.05)) - 0.29) - 0.15, bot8 = abs(length((q - vec2(0.42, -0.36)) * vec2(0.92, 1.0)) - 0.33) - 0.16, num = min(one, min(top8, bot8)) * 0.055;
           col = mix(col, ${hex(shade(jersey, 0.35))}, inside(num - 0.0075) * (1.0 - arm)); col = mix(col, ${hex(white)}, inside(num) * (1.0 - arm));
           col = mix(col, ${hex(0x27407a)} * (0.95 + 0.1 * noise(p * 20.0)), shorts); col = mix(col, ${hex(white)}, shorts * max(inside(abs(p.z) - 0.014) * step(0.045, ax), inside(p.y - ${n3(knee + 0.112)})));
-          float sock = inside(p.y - ${n3(knee - 0.045)}); vec3 tight = mix(${hex(0xf6efe4)}, ${hex(white)}, 0.5); tight = mix(tight, ${hex(jersey)}, sock * band(fract(p.y / 0.052 + 0.1), 0.5, 0.25)); col = mix(col, tight, tights);
-          gH += 0.013 * folds(p, vec3(13.0, 9.0, 13.0)) * (1.0 - tights) + 0.004 * tights * folds(p, vec3(20.0, 34.0, 20.0)); gH -= 0.0014 * ridge(y - 0.055, 0.002);
+          float sock = inside(p.y - ${n3(knee - 0.045)}); vec3 tight = ${hex(sk)} * (1.0 - 0.3 * smoothstep(0.62, 0.8, noise(p * vec3(190.0, 60.0, 190.0))) * close(120.0)); tight = mix(tight, mix(${hex(white)}, ${hex(jersey)}, band(fract(p.y / 0.052 + 0.1), 0.5, 0.25)), sock); col = mix(col, tight, tights);
+          gH += 0.013 * folds(p, vec3(13.0, 9.0, 13.0)) * (1.0 - tights) ; gH -= 0.0014 * ridge(y - 0.055, 0.002);
           gH += 0.0007 * smoothstep(0.3, 0.15, length(fract(p.xy * 130.0) - 0.5)) * -1.0 * close(130.0) * (1.0 - tights);
           // damp patches under the arms and down the front
           float damp = (1.0 - arm) * (1.0 - shorts) * smoothstep(0.35, 0.75, blob(m, ${v3(0.2, sh - 0.1, 0.0)}, 0.085) * 1.4 + 0.55 * blob(p, ${v3(0, sh - 0.06, 0.13)}, 0.07) + 0.25 * noise(p * 40.0)); col *= 1.0 - 0.32 * damp * (1.0 - tights);` }),
@@ -579,6 +578,7 @@ function solveArm(S, arm, T, pole, grip, thumb, aim) {
   arm.hand.position.copy(T); arm.hand.quaternion.copy(_qh).multiply(arm.handQ);
   arm.delt.position.copy(arm.shoulder); arm.delt.quaternion.identity().slerp(_qu, 0.5);
 }
+const onHip = () => { _aim.set(-0.42, -0.5, 0.76); _tm.set(-0.5, 0.8, 0.2); };   // palm flat on the hip bone, fingers wrapping forward
 // Club pivot at origin (rig space), shaft pointing along dir, face roughly toward face.
 function orientClub(club, origin, dir, face) {
   club.position.copy(origin);
@@ -698,6 +698,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
     _co.copy(W.Sc).addScaledVector(W.D, W.HR * Math.cos(a)).addScaledVector(W.B, W.HR * Math.sin(a));
     _cd.copy(W.D).multiplyScalar(Math.cos(b)).addScaledVector(W.B, Math.sin(b));
     _cf.copy(W.D).multiplyScalar(Math.sin(b)).addScaledVector(W.B, -Math.cos(b));
+    _co.addScaledVector(W.B, 0.13 - 0.055 * smooth(0.1, 0.5, k));   // the face waits behind the ball, and meets the back of it at impact
     _co.x -= shift; _co.y += drop;                       // hands stay on the arc to the ball, not the weight shift / knee flex
     orientClub(club, _co, _cd, _cf);
     _tL.copy(_co).addScaledVector(_cd, 0.045); _tR.copy(_co).addScaledVector(_cd, 0.05 + 0.078 * S.hand); gripL = 1; openL = false;
@@ -787,14 +788,14 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
     } else if (style === 'click') {
       // the club held aloft, other hand on hip, heels clicked at the top
       _tR.set(-S.sX - 0.08, S.sY + reach * 0.95, 0.04);
-      _tL.set(S.hipW + 0.04, 0.09, 0.03); _pL.set(1, 0.2, -0.6); aimL = true; _pR.set(-1, -0.2, -0.3);
+      _tL.set(S.hipW + 0.04, 0.09, 0.03); onHip(); _pL.set(1, 0.2, -0.6); aimL = true; _pR.set(-1, -0.2, -0.3);
       _cd.set(-0.1, 1, 0.1);
     } else if (style === 'hop') {
       // both hands up and waving, a happy little hop
       _tL.set(S.sX + 0.24 + wave, S.sY + reach * 0.72, 0.1); _tR.set(-S.sX - 0.24 - wave, S.sY + reach * 0.72, 0.1);
       _pL.set(1, -0.6, -0.2); _pR.set(-1, -0.6, -0.2);
       _cd.set(-0.5, 1, 0.3); _tm.set(-1, 0, 0.1);
-      _X.eye = 0.3;   // eyes screwed up with delight
+      _X.eye = 0.04;   // eyes screwed up with delight
     } else {
       // star jump: arms flung wide
       const w = 0.4 + 0.6 * smooth(0.15, 0.35, u) * (1 - smooth(0.7, 0.85, u));
@@ -839,7 +840,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
       }
     } else if (style === 'tut') {
       // hand on hip, tut-tut-tut
-      _tL.set(S.hipW + 0.04, S.hipY + 0.09, 0.05); _pL.set(1, 0, -0.5); aimL = true;
+      _tL.set(S.hipW + 0.04, S.hipY + 0.09, 0.05); onHip(); _pL.set(1, 0, -0.5); aimL = true;
       head.rotation.y = 0.22 * Math.sin(t * 9) * pulse(0.4, 0.45, 0.85, 0.9, u);
       _X.tilt = 0.12; _X.frown = true; _X.ly = 0; _X.eye = 0.8;
     } else if (style === 'stomp') {
@@ -893,7 +894,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
       _co.set(-(S.sX + 0.13), 0.015, 0.3).addScaledVector(_cd, -S.club);
       orientClub(club, _co, _cd, _cf);
       _tR.copy(_co).addScaledVector(_cd, 0.035);
-      _tL.set(S.hipW + 0.04, S.hipY + 0.09, 0.04);
+      _tL.set(S.hipW + 0.04, S.hipY + 0.09, 0.04); onHip();
       _pL.set(1, 0.1, -0.7); _pR.set(-1, -0.3, -0.6);
       if (style === 'lean') {
         torso.rotation.x = S.hunch - 0.03 + 0.015 * br;   // chest out
@@ -995,11 +996,16 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
 }
 
 // ---------------------------------------------------------------- portraits
-// A small transparent PNG data URL of the character's head and shoulders, for
-// the character-select card. Uses one short-lived offscreen renderer.
+// The character's head and shoulders on a clear background, for the
+// character-select card. The stock five are photographed ahead of time by
+// tools/sculpt/portraits.mjs (rerun it when a golfer's looks change), because
+// compiling 45 shaders for them stalls the title screen for seconds. Asking for
+// a size or a tint draws one on the spot, in a short-lived offscreen renderer.
 let _pr = null, _prTimer = 0;
 const PORTRAIT = { pro: [1.45, 0.17], birdie: [1.3, 0.14], kid: [1.3, 0.14], bogey: [1.35, 0.17], mascot: [2.1, 0.32] };   // camera distance, aim above the neck
-export function buildGolferPortrait(id, { size = 192, tint } = {}) {
+export function buildGolferPortrait(id, { size, tint } = {}) {
+  if (!size && tint === undefined) return `/models/${SPECS[id] ? id : 'pro'}-portrait.webp`;
+  size ??= 192;
   if (!_pr) {
     const c = document.createElement('canvas');
     _pr = new THREE.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true });
@@ -1012,7 +1018,7 @@ export function buildGolferPortrait(id, { size = 192, tint } = {}) {
   scene.add(new THREE.HemisphereLight(0xfff0dc, 0x6a5a70, 1.4));
   const key = new THREE.DirectionalLight(0xffd9a8, 2.4); key.position.set(1.5, 2, 3); scene.add(key);
   const g = buildGolfer(id, tint), U = g.userData; scene.add(g);
-  animateGolfer(g, 0.6, { mode: 'idle' });
+  animateGolfer(g, 1.2, { mode: 'idle' });
   U.head.rotation.y = 0.12;                                      // toward the camera, eyes on the viewer
   for (const e of ['eyeL', 'eyeR']) U.nodes[e].rotation.set(0, 0.16, 0);
   // the sculpted meshes are shared by every golfer: draw throwaway views of them, and dispose only those
@@ -1023,8 +1029,9 @@ export function buildGolferPortrait(id, { size = 192, tint } = {}) {
   const cam = new THREE.PerspectiveCamera(30, 1, 0.05, 20);
   cam.position.set(c.x + dist * 0.28, c.y + dist * 0.1, c.z + dist * 0.95); cam.lookAt(c);
   _pr.setClearColor(0x000000, 0);
+  _pr.compile(scene, cam);                                      // start every shader at once: they build side by side
   _pr.render(scene, cam);
-  const url = _pr.domElement.toDataURL('image/png');
+  const url = _pr.domElement.toDataURL('image/webp', 0.92);
   for (const geo of mine) geo.dispose();
   for (const m of Object.values(U.materials)) m.dispose();
   U.skeleton.dispose();
