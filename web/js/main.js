@@ -1480,7 +1480,8 @@ function startChore(kind, { sand = false, then = startWalk } = {}) {
     const x = (i + 0.5) * CH.CELL - CH.W / 2, y = (j + 0.5) * CH.CELL - CH.W / 2;
     if (Math.hypot(x, y) < CH.R) { cells[j * n + i] = 1; dirty++; }
   }
-  Object.assign(chore, { active: true, kind, sand, then, t: 0, ready: READY_SECS, limit: 10,   // (owner) a quiet 10 s, never shown cells, n, dirty, prog: 0,
+  Object.assign(chore, { active: true, kind, sand, then, t: 0, ready: READY_SECS, limit: 10,   // (owner) a quiet 10 s, never shown
+    cells, n, dirty, prog: 0,
     strips: Array(8).fill(0), peeled: 0, drag: null, cur: { x: CH.W / 2, y: CH.W / 2 }, spraying: false, padDown: false, keyAt: 0 });
   G.mode = 'chore'; document.body.classList.add('choring');
   $('choreTitle').textContent = kind === 'wash' ? '🚿 POWER WASH IT!' : '🥔 PEEL THE POTATO!';
@@ -3469,8 +3470,10 @@ const tintHex = color => new THREE.Color(ROOM_COLORS[color % ROOM_COLORS.length]
 function makeAvatar() {
   if (avatar) scene.remove(avatar);
   avatar = buildGolfer(charId(), G.room ? tintHex(G.room.myColor ?? 0) : undefined);
-  avatar.visible = false; scene.add(avatar);
+  scene.add(avatar); warmUp(avatar);
 }
+// Build a character's shaders while nobody is looking, so its first appearance doesn't freeze the game.
+function warmUp(a) { a.visible = true; renderer.compile(a, camera, scene); a.visible = false; }
 function renderCharPick() {
   const cur = charId();
   $('charPick').innerHTML = GOLFERS.map(g => `<button type="button" class="cp${g.id === cur ? ' on' : ''}" data-id="${g.id}" title="${esc(g.blurb)}">${portraits[g.id] ? `<img alt="" src="${portraits[g.id]}">` : '<i>🏌️</i>'}<b>${esc(g.name)}</b></button>`).join('');
@@ -3530,8 +3533,8 @@ function rivalAvatar(r) {
   const want = r.prog?.char && GOLFERS.some(g => g.id === r.prog.char) ? r.prog.char : 'pro';
   if (!r.avatar || r.avatarId !== want) {
     if (r.avatar) scene.remove(r.avatar);
-    r.avatar = buildGolfer(want, tintHex(r.color ?? 0)); r.avatarId = want; r.avatar.visible = false; r.avatarAt = null;
-    scene.add(r.avatar);
+    r.avatar = buildGolfer(want, tintHex(r.color ?? 0)); r.avatarId = want; r.avatarAt = null;
+    scene.add(r.avatar); warmUp(r.avatar);
   }
   return r.avatar;
 }
@@ -3551,6 +3554,7 @@ function updateRivalAvatar(r, p, dt) {
   const a = rivalAvatar(r);
   if (!p) { a.visible = false; return; }
   a.visible = true;
+  a.userData.setLod?.(a.position.distanceToSquared(camera.position) > 25 * 25 ? 1 : 0);
   ghostGolfer(a, (G.mode === 'address' || swing.active) && !G.shot && !!r.avatarAt && Math.hypot(r.avatarAt.x - G.ball.x, r.avatarAt.z - G.ball.z) < 6);
   const ball = r.playing ? { x: r.playing.shot.frames[0], z: r.playing.shot.frames[2] } : p;
   const toCup = Math.atan2(G.cup.x - ball.x, G.cup.z - ball.z);
