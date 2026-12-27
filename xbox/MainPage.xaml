@@ -1,0 +1,22 @@
+<Page
+    x:Class="GolfXbox.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
+    Background="#143D2A">
+
+    <Grid>
+        <muxc:WebView2 x:Name="Web" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+
+        <StackPanel x:Name="Overlay" Visibility="Collapsed"
+                    Background="#143D2A" Padding="48"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+            <TextBlock Text="Can't reach the course right now."
+                       FontSize="36" Foreground="White" TextWrapping="Wrap"
+                       HorizontalAlignment="Center" Margin="0,0,0,32" />
+            <Button x:Name="TryAgain" Content="Try again" FontSize="28"
+                    HorizontalAlignment="Center" UseSystemFocusVisuals="True"
+                    Click="TryAgain_Click" />
+        </StackPanel>
+    </Grid>
+</Page>

@@ -20,6 +20,7 @@ plus a small JSON/SSE API. README.md has the game design and API table.
 
 ## Gotchas
 
+- `xbox/` is a UWP tile that wraps the live site for an Xbox in Dev Mode. GitHub Actions builds it (`.github/workflows/xbox.yml`); it can't build on a Mac and is excluded from the image. See `xbox/README.md`.
 - Design docs go in `design/`, agent notes here. `docs/` belongs to the platform.
 - The look is settled in `design/look.md`. Judge a graphics change on before and after shots of the same view.
 - Turf edges in `web/js/gfx/ground.js` come from the same distances as `course.surface()`. Change one, change both, or the ball lies on something the player can't see.

@@ -28,3 +28,6 @@ __pycache__/
 .claude/
 .playwright-mcp/
 .verify-out/
+
+# Xbox tile (built by .github/workflows/xbox.yml, not part of the image)
+xbox/
