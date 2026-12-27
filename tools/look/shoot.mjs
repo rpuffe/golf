@@ -59,6 +59,11 @@ try {
   await cdp('Runtime.enable'); await cdp('Page.enable');
   await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: W < 700 });
   for (const name of wanted) {
+    // "page.html?x=1" photographs a standalone study page that sets window.ready
+    if (name.includes('.html')) {
+      try { await cdp('Page.navigate', { url: new URL(name, base).href }); await until('window.ready === true', 45000); const s = await cdp('Page.captureScreenshot', { format: 'png' }); const f = name.replace(/\W+/g, '-') + '.png'; fs.writeFileSync(path.join(out, f), Buffer.from(s.result.data, 'base64')); console.log(f); } catch (e) { failed++; console.error(name, 'FAILED', e.message); }
+      continue;
+    }
     const v = VIEWS[name]; if (!v) { console.error('no such view: ' + name); failed++; continue; }
     try {
       await cdp('Page.navigate', { url: base }); await sleep(300);
