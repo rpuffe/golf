@@ -16,10 +16,21 @@ export function loadModels(names) {
     return cache.get(n);
   }));
 }
-async function fetchModel(name) {
+async function download(name) {
   const r = await fetch(`/models/${name}.bin`);
   if (!r.ok) throw new Error(`model ${name}: HTTP ${r.status}`);
-  const buf = await new Response(r.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+  return new Response(r.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
+}
+// The game can't start without its models, so a dropped download is tried again,
+// and if that fails the player gets a button instead of a dead title card.
+async function fetchModel(name) {
+  let buf;
+  for (let wait = 400; !buf; wait *= 3) {
+    try { buf = await download(name); } catch (e) {
+      if (wait > 4000) { sorry(); throw e; }
+      await new Promise(ok => setTimeout(ok, wait));
+    }
+  }
   const n = new DataView(buf).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), at = 4 + n;
   const get = (T, off, len, stride = 4) => (head.lean ? unpack(new Uint8Array(buf, at + off, len * T.BYTES_PER_ELEMENT), new T(len), stride) : new T(buf, at + off, len));
   const geo = l => {
@@ -51,6 +62,12 @@ export function model(name) {
   const m = cache.get(name);
   if (!m || m instanceof Promise) throw new Error(`model ${name} isn't loaded: loadModels first`);
   return m;
+}
+function sorry() {
+  if (document.getElementById('loadFailed')) return;
+  const b = document.createElement('button'); b.id = 'loadFailed'; b.textContent = "The course didn't load. Tap to try again."; b.onclick = () => location.reload();
+  b.style.cssText = 'position:fixed;inset:0;margin:auto;z-index:999;width:min(320px,90vw);height:96px;font:600 18px Georgia,serif;color:#1f4a34;background:#fbf3df;border:3px solid #1f4a34;border-radius:14px;cursor:pointer';
+  document.body.append(b);
 }
 /** Skin a model onto joints. Returns { parts: {name: SkinnedMesh}, setLod(0|1) }. */
 export function attachModel(name, root, nodes, mats, { lod = 0, shadow = true } = {}) {

@@ -26,6 +26,7 @@ export const GOLFERS = [
 ];
 // What you see of yourself in first person: [sleeve, skin].
 export const ARMS = { pro: [0x1f6fd0, 0x9a5f3c], birdie: [0xf08fa8, 0xf3c2a2], kid: [0xf2c23c, 0xe9a878], bogey: [0x8d6a38, 0xf4c4a6], mascot: [0xf2641f, 0xd9956a] };
+export const ROOM_SLEEVES = new Set(['pro', 'birdie', 'mascot']);   // whose sleeves take the room colour
 await loadModels(GOLFERS.map(g => g.id));
 
 const BALL_R = 0.07;                       // matches physics.js R

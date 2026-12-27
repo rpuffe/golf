@@ -27,6 +27,7 @@ export function createGfx(renderer, scene, camera) {
   for (const n = recall(); dropped < n && picture.degrade(null);) dropped++;
   // Drop one step of quality; false when there is nothing left to drop.
   const degrade = () => !!picture.degrade(ground.userData) && !!++dropped;
+  const unseen = new Map();    // mesh -> its own layers and how many warm-ups are hiding it
   const pace = createPace(degrade, () => remember(dropped));
   return {
     env, scene, tier: picture.tier,
@@ -46,6 +47,18 @@ export function createGfx(renderer, scene, camera) {
       if (ball?.visible) uni.uBall.value.set(ball.position.x, ball.position.z); else uni.uBall.value.set(1e6, 1e6);
       trees?.userData.update(camera);
       picture.render();
+    },
+    // The whole scene, before the first picture. Hides nothing, so a slow device can start drawing early.
+    warmFirst: () => picture.warm(scene).catch(e => console.warn('warm', e)),
+    // Get o ready to appear without freezing the game: it stays unseen until its
+    // shaders are built, whatever .visible says. Resolves when it can be drawn.
+    // rehearse: also draw it once unseen, for things that turn up mid-shot.
+    async warm(o, { rehearse = false } = {}) {
+      const mine = []; o.traverse(m => { if (m.material) mine.push(m); });
+      for (const m of mine) { const u = unseen.get(m) ?? { mask: m.layers.mask, n: 0 }; u.n++; unseen.set(m, u); m.layers.mask = 0; }
+      try { await picture.warm(o); } catch (e) { console.warn('warm', e); }
+      for (const m of mine) { const u = unseen.get(m); if (!--u.n) { m.layers.mask = u.mask; unseen.delete(m); } }   // two warm-ups can overlap
+      if (rehearse) picture.rehearse(o);
     },
     setCup(r) { uni.uCup.value.z = r; },   // a power-up widened the hole
     degrade,

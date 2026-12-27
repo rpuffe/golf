@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -99,27 +101,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	tags := fileTags(webRoot)
 	// Local development only: WEB_DIR=web serves the client from disk so edits
 	// show on reload without rebuilding. Never set in the deployed image.
 	if dir := os.Getenv("WEB_DIR"); dir != "" {
-		webRoot = os.DirFS(dir)
+		webRoot, tags = os.DirFS(dir), nil // files change under us: no hashes
 		log.Printf("serving client from disk: %s", dir)
 	}
-	static := http.FileServer(http.FS(webRoot))
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// Embedded files carry no modtime, so steer caching explicitly: the
-		// pinned library is immutable per release, everything else revalidates.
-		if r.URL.Path != "/" && strings.HasSuffix(r.URL.Path, "/") {
-			http.NotFound(w, r) // no directory listings
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/lib/") {
-			w.Header().Set("Cache-Control", "public, max-age=86400")
-		} else {
-			w.Header().Set("Cache-Control", "no-cache")
-		}
-		static.ServeHTTP(w, r)
-	})
+	mux.Handle("/", serveClient(webRoot, tags))
 
 	addr := "0.0.0.0:" + port
 	log.Printf("golf listening on %s", addr)
@@ -129,6 +118,48 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Fatal(srv.ListenAndServe())
+}
+
+// fileTags maps each URL path to an ETag made from the file's contents.
+func fileTags(webRoot fs.FS) map[string]string {
+	tags := map[string]string{}
+	_ = fs.WalkDir(webRoot, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(webRoot, name)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(b)
+		tags["/"+name] = `"` + hex.EncodeToString(sum[:12]) + `"`
+		return nil
+	})
+	tags["/"] = tags["/index.html"]
+	return tags
+}
+
+// serveClient serves the game's files. Embedded files carry no modtime, so
+// caching is steered explicitly: the pinned library is immutable per release,
+// everything else revalidates against a hash of its contents, so a returning
+// player only downloads what changed.
+func serveClient(webRoot fs.FS, tags map[string]string) http.Handler {
+	static := http.FileServer(http.FS(webRoot))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" && strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r) // no directory listings
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/lib/") {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if tag := tags[r.URL.Path]; tag != "" {
+			w.Header().Set("ETag", tag)
+		}
+		static.ServeHTTP(w, r)
+	})
 }
 
 func writeLeaderboards(w http.ResponseWriter, r *http.Request, store Store) {
