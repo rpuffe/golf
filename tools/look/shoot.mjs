@@ -5,7 +5,7 @@
 // scored and no Go toolchain is needed. This is NOT proof that gameplay works
 // (it teleports); /verify is.
 //
-//   node --experimental-websocket tools/look/shoot.mjs <outdir> [view ...] [--query a=b] [--size 1600x900] [--web dir] [--bench] [--play]
+//   node --experimental-websocket tools/look/shoot.mjs <outdir> [view ...] [--query a=b] [--size 1600x900] [--touch] [--web dir] [--bench] [--play]
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,11 +22,12 @@ const play = argv.includes('--play') && !!argv.splice(argv.indexOf('--play'), 1)
 const bench = argv.includes('--bench') && !!argv.splice(argv.indexOf('--bench'), 1);
 const query = opt('query', ''), web = path.resolve(opt('web', path.join(root, 'web')));
 const [W, H] = opt('size', '1600x900').split('x').map(Number);
+const touch = argv.includes('--touch') && !!argv.splice(argv.indexOf('--touch'), 1);
 const out = path.resolve(argv.shift() ?? 'shots');
 const wanted = argv.length ? argv : play ? ['h1-tee'] : Object.keys(VIEWS);
 fs.mkdirSync(out, { recursive: true });
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.json': 'application/json', '.glb': 'model/gltf-binary', '.hdr': 'application/octet-stream' };
+const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.json': 'application/json', '.glb': 'model/gltf-binary', '.hdr': 'application/octet-stream' };
 const server = http.createServer((q, r) => {
   const p = decodeURIComponent(new URL(q.url, 'http://x').pathname);
   if (p.startsWith('/api/')) { r.writeHead(p.endsWith('events') ? 204 : 200, { 'content-type': 'application/json' }); return r.end(p.endsWith('events') ? undefined : '[]'); }
@@ -61,6 +62,7 @@ let failed = 0;
 try {
   await cdp('Runtime.enable'); await cdp('Page.enable');
   await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: W < 700 });
+  if (touch) { await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }); await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }] }); }
   for (const name of wanted) {
     // "page.html?x=1" photographs a standalone study page that sets window.ready
     if (name.includes('.html')) {
@@ -77,6 +79,7 @@ try {
         if (!v.flyover) { for (let i = 0; i < 150 && await js(`golf.state().mode`) !== 'address'; i++) { await js('golf.skip()'); await sleep(60); } }
         if (v.run) await js(v.run);
       }
+      if (v.title && v.run) await js(v.run);
       await sleep(v.wait ?? 1000);
       if (v.hideHud !== false && !v.title) await js(`document.getElementById('hud').style.visibility='hidden'`);
       await sleep(60);

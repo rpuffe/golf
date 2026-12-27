@@ -6,13 +6,15 @@ import * as THREE from 'three';
 import { buildCourse } from './course.js';
 import { simulate, launch, frameAt, prepColliders, puttPower, puttMetres, windmillAngle, auraGrowth, CLUBS, CLUB_ORDER, R, CUP_R, FPS } from './physics.js';
 import { extraColliders, placeTombs } from './trees.js';
-import { GOLFERS, buildGolfer, animateGolfer, golferAddress, buildGolferPortrait, GOLFER_IMPACT } from './golfers.js';
+import { GOLFERS, ARMS, ROOM_SLEEVES, buildGolfer, animateGolfer, golferAddress, buildGolferPortrait, GOLFER_IMPACT } from './golfers.js';
 import { buildGooseBreed, buildGooseSampler, buildBossCrown, animateBossCrown } from './geese.js';
 import { buildMonsterGoose, animateMonsterGoose, MONSTER_GRAB_PICK, MONSTER_THROW_RELEASE } from './sasquack.js';
 import { buildOldTom, animateOldTom, buildScareFace, animateScareFace, oldTomAddress, setOldTomOpacity, SWING_IMPACT } from './characters.js';
 import { HOLES, TOTAL_PAR, resolveHole } from './holes.js';
 import { planHole, planFrom } from './oldtom.js';
 import * as W from './world.js';
+import { ico, icon, ballIcon } from './icons.js';
+import { layoutLabels } from './labels.js';
 import { createGfx } from './gfx/world.js';
 import { buildPine } from './gfx/trees.js';
 import * as AUDIO from './audio.js';
@@ -25,6 +27,8 @@ import { readPad, BTN, newStickSwing, stepStickSwing, navTargets, navPick } from
 import { say, initCommentator, commentator, bumpHysteria, setVoiceEnabled, voiceEnabled, tier, primeSpeech, tomSay } from './commentator.js';
 
 const $ = id => document.getElementById(id);
+const put = (id, html) => { $(id).innerHTML = ico(html); };   // markup with the game's emoji drawn as icons
+for (const el of document.querySelectorAll('[data-ic]')) el.innerHTML = icon(el.dataset.ic);
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
@@ -106,54 +110,17 @@ const shooMesh = W.buildBall(0xc8c0b0); shooMesh.visible = false; scene.add(shoo
 const GHOST_R = 0.12;  // the ghost's "soul" ball is a little bigger than yours, and solid
 const ghostMesh = W.buildBall(0x7ff6ff, true); ghostMesh.scale.setScalar(GHOST_R / R); scene.add(ghostMesh);
 ghostMesh.material.opacity = 0.8;
-const ghostTag = W.buildLabel('👻 Old Tom', '#bff9ff', 'rgba(10,40,60,0.6)'); ghostTag.visible = false; scene.add(ghostTag);
+const ghostTag = W.buildLabel('Old Tom', '#7ff6ff', { icon: 'ghost', rank: 6 }); ghostTag.visible = false; scene.add(ghostTag);
 const rod = W.buildRod(); rod.visible = false; scene.add(rod);
-const pinLabel = W.buildLabel('⛳ PIN', '#fff', 'rgba(220,40,60,0.8)'); scene.add(pinLabel);
+const pinLabel = W.buildLabel('Pin', '#e2553f', { icon: 'flag', when: 'aim', rank: 2 }); scene.add(pinLabel);
 const club = W.buildClub(); scene.add(club);
 const aimRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.25, 40), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
 aimRing.rotation.x = -Math.PI / 2; aimRing.renderOrder = 3; scene.add(aimRing);
-// Two-line world label drawn into one reusable canvas: redrawn only when its
-// text changes (and at most 20 times a second), never re-allocated per frame.
-function makeLabel2() {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 192;
-  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-  s.renderOrder = 10; s.userData.aspect = 512 / 192; s.visible = false;
-  const F = 'ui-rounded, system-ui, sans-serif';
-  s.userData.draw = (big, small, color, force) => {
-    const key = `${big}|${small}|${color}`;
-    if (s.userData.key === key) return;
-    const t = performance.now();
-    if (!force && t - (s.userData.at ?? 0) < 50) return;
-    s.userData.key = key; s.userData.at = t;
-    const x = c.getContext('2d'); x.clearRect(0, 0, 512, 192);
-    x.font = `bold 62px ${F}`; const w1 = x.measureText(big).width;
-    x.font = `bold 40px ${F}`; const w2 = small ? x.measureText(small).width : 0;
-    const w = Math.min(506, Math.max(w1, w2) + 56), h = small ? 172 : 96, y0 = (192 - h) / 2;
-    x.fillStyle = 'rgba(30,20,50,0.74)'; x.beginPath(); x.roundRect((512 - w) / 2, y0, w, h, 40); x.fill();
-    x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.fillStyle = color; x.font = `bold 62px ${F}`; x.fillText(big, 256, small ? y0 + 52 : 96, 490);
-    if (small) { x.fillStyle = '#fff1c9'; x.font = `bold 40px ${F}`; x.fillText(small, 256, y0 + 126, 490); }
-    tex.needsUpdate = true;
-  };
-  scene.add(s);
-  return s;
-}
-const aimLabel = makeLabel2();
+const aimLabel = W.buildLabel('', '', { when: 'aim', rank: 1 }); aimLabel.visible = false; scene.add(aimLabel);
 // Your balls have names, so they have faces: googly eyes that turn to watch you.
-const ballEyes = new THREE.Group();
-{
-  const white = new THREE.MeshBasicMaterial({ color: 0xffffff }), black = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  for (const sx of [-1, 1]) {
-    const e = new THREE.Mesh(new THREE.SphereGeometry(R * 0.4, 10, 8), white);
-    e.position.set(sx * R * 0.4, R * 0.42, R * 0.7);
-    const p = new THREE.Mesh(new THREE.SphereGeometry(R * 0.2, 8, 6), black);
-    p.position.set(0, 0, R * 0.28); e.add(p); e.userData.pupil = p;
-    ballEyes.add(e);
-  }
-}
+const ballEyes = W.buildBallEyes();
 ballMesh.add(ballEyes);
-const ballTag = makeLabel2();   // "Hi, I'm Clover." floating over the ball for a few seconds
+const ballTag = W.buildLabel('', '', { when: 'hold', rank: 1, side: true }); ballTag.visible = false; scene.add(ballTag);   // "Hi, I'm Clover." floating over the ball for a few seconds
 // Signature animations (council round 6, §10.5): each ball acts out its
 // trait. Only the mesh moves; G.ball (the physics lie) never does.
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -240,10 +207,10 @@ function updateBallFace(dt) {
   G.ballTagT = Math.max(0, (G.ballTagT ?? 0) - dt);
   ballTag.visible = G.ballTagT > 0 && ballMesh.visible && G.mode === 'address' && !swing.active && !G.scoped;
   if (ballTag.visible) {
-    const b = bag(), key = b.name + (G.ballTagFull ? '+' : '');
-    if (ballTag.userData.name !== key) { ballTag.userData.name = key; ballTag.userData.draw(G.ballTagFull ? `👀 Hi, I'm ${b.name}.` : `👀 ${b.name}`, G.ballTagFull ? (b.range ? 'Smells of the bucket.' : b.blurb ?? `${b.trait.label}: ${b.trait.desc}`) : '', '#ffe08a', true); }
-    { const k = 0.14 + camera.position.distanceTo(p) * 0.035; ballTag.scale.set(k * ballTag.userData.aspect, k, 1); ballTag.position.set(p.x, p.y + 0.12 + k * 0.5, p.z); }
-    ballTag.material.opacity = Math.min(1, G.ballTagT);
+    const b = bag();
+    ballTag.write(G.ballTagFull ? `Hi, I'm ${b.name}.` : b.name, G.ballTagFull ? (b.range ? 'Smells of the bucket.' : b.blurb ?? `${b.trait.label}: ${b.trait.desc}`) : '');
+    ballTag.position.copy(p);
+    ballTag.opacity = Math.min(1, G.ballTagT);
   }
 }
 // live carry marker: slides out from the ball as you pull back
@@ -252,7 +219,7 @@ carryRing.rotation.x = -Math.PI / 2; carryRing.renderOrder = 3; carryRing.visibl
 // a thin light pillar over the landing spot, so a 150 m carry still reads from the tee
 const carryBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 14, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0x4fd39a, transparent: true, opacity: 0.35, depthWrite: false }));
 carryBeam.visible = false; scene.add(carryBeam);
-const carryLabel = makeLabel2();
+const carryLabel = W.buildLabel('', '', { when: 'hold', rank: 0 }); carryLabel.visible = false; scene.add(carryLabel);
 const puttRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.22, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }));
 puttRing.rotation.x = -Math.PI / 2; puttRing.visible = false; scene.add(puttRing);
 const aimLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 40 }, () => new THREE.Vector3())),
@@ -327,58 +294,19 @@ function updatePuttRead() {
 const trailMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
 const oldTrailMat = new THREE.LineBasicMaterial({ color: 0xfff4d0, transparent: true, opacity: 0.28, depthWrite: false });
 const ghostTrailMat = new THREE.LineBasicMaterial({ color: 0x7ff6ff, transparent: true, opacity: 0.85, depthWrite: false });
-function makeTrail(mat, n = 4000) {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-  g.setDrawRange(0, 0);
-  const l = new THREE.Line(g, mat); l.frustumCulled = false; scene.add(l);
-  return l;
-}
+function makeTrail(mat, n) { const l = W.buildTrail(mat, n); scene.add(l); return l; }
 const liveTrail = makeTrail(trailMat), ghostTrail = makeTrail(ghostTrailMat);
-function fillTrail(line, shot, upto) {
-  const a = line.geometry.attributes.position;
-  const n = Math.min(Math.floor(upto) + 1, shot.n, a.count);
-  for (let i = 0; i < n; i++) a.setXYZ(i, shot.frames[i * 3], shot.frames[i * 3 + 1], shot.frames[i * 3 + 2]);
-  a.needsUpdate = true; line.geometry.setDrawRange(0, n);
-}
+const fillTrail = W.fillTrail;
 
 // ------------------------------------------------------------ particles
-const MAXP = 900;
-const pGeo = new THREE.BufferGeometry();
-const pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3);
-const pVel = new Float32Array(MAXP * 3), pLife = new Float32Array(MAXP), pGrav = new Float32Array(MAXP);
-pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
-const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.16, vertexColors: true, transparent: true, depthWrite: false, map: W.glowTexture(), alphaTest: 0.02 }));   // soft round dots, not squares
-particles.frustumCulled = false; scene.add(particles);
-let pNext = 0;
-function burst(x, y, z, n, color, { speed = 3, up = 2, life = 1.2, grav = 9, spread = 1 } = {}) {
-  const c = new THREE.Color(color);
-  for (let i = 0; i < n; i++) {
-    const k = pNext; pNext = (pNext + 1) % MAXP;
-    pPos[k * 3] = x; pPos[k * 3 + 1] = y; pPos[k * 3 + 2] = z;
-    const a = Math.random() * Math.PI * 2, s = speed * (0.3 + Math.random() * 0.7) * spread;
-    pVel[k * 3] = Math.cos(a) * s; pVel[k * 3 + 1] = up * (0.5 + Math.random()); pVel[k * 3 + 2] = Math.sin(a) * s;
-    const v = 0.85 + Math.random() * 0.3;
-    pCol[k * 3] = c.r * v; pCol[k * 3 + 1] = c.g * v; pCol[k * 3 + 2] = c.b * v;
-    pLife[k] = life * (0.6 + Math.random() * 0.6); pGrav[k] = grav;
-  }
-}
-function updateParticles(dt) {
-  for (let k = 0; k < MAXP; k++) {
-    if (pLife[k] <= 0) { pPos[k * 3 + 1] = -9999; continue; }
-    pLife[k] -= dt;
-    pVel[k * 3 + 1] -= pGrav[k] * dt;
-    pPos[k * 3] += pVel[k * 3] * dt; pPos[k * 3 + 1] += pVel[k * 3 + 1] * dt; pPos[k * 3 + 2] += pVel[k * 3 + 2] * dt;
-  }
-  pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
-}
+const particles = W.createParticles(), burst = particles.burst;
+scene.add(particles.mesh);
 const CONFETTI = [0xff6f61, 0xffc84a, 0x4fd39a, 0x5fd3ff, 0xff7aa8, 0xffffff];
 
 // ============================================================ HUD helpers
 // On a phone the screen is small: tips, toasts and the power-up chip get out of
 // the way after a couple of seconds (playtest: "lots of boxes"). Controls stay.
-const narrow = () => matchMedia('(max-width: 760px)').matches;
+const narrow = () => matchMedia('(max-width: 760px), (max-height: 480px)').matches;
 // (controllers) whichever input was used last decides the wording of every
 // hint: touch, mouse/keyboard or pad. TV mode (bigger HUD, safe margins) is on
 // whenever a controller is driving, and always on an Xbox.
@@ -389,22 +317,23 @@ function setInput(k) {
   if (k === INPUT) return;
   INPUT = k;
   applyTV(); applyInputCopy(); renderClubs();
-  if ($('hint').innerHTML && /aim|swing|zoom/i.test($('hint').textContent) && G.mode === 'address' && !G.hintsShown.swing) hud.hint(CONTROL_HINT(), 0, { stay: true });
+  if ($('hint').innerHTML && /aim|swing|zoom/i.test($('hint').textContent) && G.mode === 'address' && !G.hintsShown.swing) hud.hint(CONTROL_HINT(), 12000, { stay: true });
 }
 function applyTV() { document.body.classList.toggle('pad', INPUT === 'pad'); document.body.classList.toggle('tv', INPUT === 'pad' || XBOX); }
 const hud = {
   banner(html, ms = 1600) {
-    const b = $('banner'); b.innerHTML = html; b.classList.add('show');
+    const b = $('banner'); b.innerHTML = ico(html); b.classList.add('show');
     clearTimeout(hud._bt); hud._bt = setTimeout(() => b.classList.remove('show'), ms);
   },
   hint(html, ms = 0, { stay = false } = {}) {
-    if (html && narrow() && !stay) ms = ms ? Math.min(ms, 4500) : 4500;
-    $('hint').innerHTML = html || '';
-    clearTimeout(hud._ht); if (html && ms) hud._ht = setTimeout(() => { if ($('hint').innerHTML === html) $('hint').innerHTML = ''; }, ms);
+    // a hint says its piece once and goes; `stay` is for a mode's own instructions
+    if (!stay) ms = Math.min(ms || 7000, narrow() ? 4500 : 7000);
+    put('hint', html || '');
+    clearTimeout(hud._ht); if (html && ms) hud._ht = setTimeout(() => put('hint', ''), ms);
   },
   flash(a = 0.6) { const f = $('flash'); f.style.transition = 'none'; f.style.opacity = a; requestAnimationFrame(() => { f.style.transition = 'opacity .35s'; f.style.opacity = 0; }); },
   toast(html) {
-    const el = document.createElement('div'); el.className = 'toast'; el.innerHTML = html;
+    const el = document.createElement('div'); el.className = 'toast'; el.innerHTML = ico(html);
     $('toasts').appendChild(el); requestAnimationFrame(() => el.classList.add('show'));
     setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, narrow() ? 2800 : 4500);
   },
@@ -416,19 +345,17 @@ function renderClubs() {
     const live = id === 'putter' ? (G.course ? honestPutt(1) : null) : G.clubCarry?.[id];
     const range = live != null ? Math.round(live) : c.range;
     const off = !clubAllowed(id);
-    return `<button class="club${G.club === id ? ' active' : ''}${off ? ' off' : ''}" data-id="${id}" role="radio" aria-checked="${G.club === id}"${off ? ' aria-disabled="true" title="Not from here"' : ''}><b>${c.short}</b><span>${range} m${c.id === 'putter' ? '' : ' carry'}</span>${INPUT === 'mouse' ? ` <kbd>${i + 1}</kbd>` : ''}</button>`;
+    return `<button class="club${G.club === id ? ' active' : ''}${off ? ' off' : ''}" data-id="${id}" role="radio" aria-checked="${G.club === id}"${off ? ' aria-disabled="true" title="Not from here"' : ''}>${icon(id)}<b>${c.short}</b><span>${range} m${c.id === 'putter' ? '' : ' carry'}</span>${INPUT === 'mouse' ? ` <kbd>${i + 1}</kbd>` : ''}</button>`;
   }).join('');
 }
-$('clubs').addEventListener('click', e => { const b = e.target.closest('.club'); if (b) setClub(b.dataset.id); });
+// folded, it shows the club in hand: the first tap opens the bag, the next one picks
+$('clubs').addEventListener('click', e => { const b = e.target.closest('.club'); if (b) { setClub(b.dataset.id); unfoldClubs(); } });
 // The bag as a row of named balls (shown between holes and on the end card).
 function bagHTML() {
   const balls = [...G.bag];
   if (G.ballIdx >= G.bag.length) balls.push(bag());
   return `<div class="balls">${balls.map((b, i) =>
-    `<div class="ball${b.alive ? '' : ' dead'}${i === G.ballIdx ? ' active' : ''}" title="${esc(b.name)}: ${esc(b.trait.desc)}"><i>${b.alive ? '👀' : '✝'}</i><b>${esc(b.name)}</b>${esc(b.trait.label)}</div>`).join('')}</div>`;
-}
-function renderBag() {
-  ballTag.userData.name = '';   // redraw the floating name tag (the scorebug no longer names the ball)
+    `<div class="ball${b.alive ? '' : ' dead'}${i === G.ballIdx ? ' active' : ''}" title="${esc(b.name)}: ${esc(b.trait.desc)}">${ballIcon(b)}<b>${esc(b.name)}</b>${esc(b.trait.label)}</div>`).join('')}</div>`;
 }
 // one ball-to-pin number for the HUD and the flyover card
 function pinText(b) { const dp = dist2(b, G.cup); return dp.toFixed(dp < 10 ? 1 : 0); }
@@ -440,6 +367,7 @@ function updateHUD() {
   const bp = $('bugPar'); bp.textContent = toPar === 0 ? 'E' : toPar > 0 ? `+${toPar}` : String(toPar);
   bp.classList.toggle('under', toPar < 0); bp.classList.toggle('over', toPar > 0);
   $('bugHole').textContent = G.holeIdx + 1; $('bugParHole').textContent = `Par ${h.par}`; $('bugDist').textContent = `${pinText(G.ball)} m`;
+  $('bugLie').textContent = SURF_LABEL[G.course.surf(G.ball.x, G.ball.z)] ?? '';
   const now = G.strokes + 1, n = Math.max(h.par, now);
   const dots = Array.from({ length: n }, (_, i) => `<i class="${i + 1 < now ? 'done' : i + 1 === now ? 'now' : ''}">${i + 1}</i>`).join('');
   if ($('bugStrokes').dataset.h !== dots) { $('bugStrokes').innerHTML = dots; $('bugStrokes').dataset.h = dots; }
@@ -500,7 +428,6 @@ function startRound(startHole = 0) {
   G.tomTotal = tomTotal;
   G.ghostSource = G.room ? 'room' : pbGhost && pbGhost.total <= tomTotal ? 'pb' : 'oldtom';
   if (G.room) resetRivalsForRound();
-  renderBag();
   G.bonkSeen = false; G.strikeDone = false; G.grabs = 0;
   G.powerUp = null; G.scareDone = false; G.usedGimme = false; G.sasqRound = 0; G.lastLoss = null; G.leaderTaxed = false;
   drawWheelOrder();
@@ -548,12 +475,8 @@ function loadHole(i) {
   G.colliders = prepColliders([...W.treeColliders(trees, course), ...extraColliders(course, h)]);
   G.flag = W.buildFlag(course, h.pin); g.add(G.flag);
   G.slope = W.buildSlopeArrows(course); G.slope.visible = false; g.add(G.slope);
-  // tee markers
-  for (const dx of [-3.4, 3.4]) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffe9c0 }));
-    m.position.set(h.tee[0] + dx, course.h(h.tee[0] + dx, h.tee[1]) + 0.08, h.tee[1]); g.add(m);
-  }
-  if (i === 0) g.add(buildGraveyard(course, h));
+  g.add(W.buildTeeMarkers(course, h.tee));
+  if (i === 0) g.add(W.buildCemetery(course, h, graveyard().slice(-24).reverse(), graveyard().length));
   scene.add(g); G.holeGroup = g;
   ballMesh.material.emissive.setHex(G.light?.night ? 0x334455 : 0x000000);
 
@@ -586,7 +509,7 @@ function loadHole(i) {
   setupGhost();
   setupHoleExtras(h, g);
   G.docks = computeDocks(course, h);
-  for (const d of G.docks) g.add(buildDock(d));
+  for (const d of G.docks) g.add(W.buildDock(course, d));
   G.race.status = 'level'; G.race.last = 'level';
   G.mode = 'address';
   snapAddressCam();
@@ -604,9 +527,10 @@ function loadHole(i) {
 // Control hints: 7 words or fewer, shown on the first shot, then again only
 // if the player stalls at address.
 // (round 8, S10) "lift to cancel" replaces S14: letting go before the flick cancels the swing
-const CONTROL_HINT = () => W3('↔ Drag the course to aim<br>↓↑ On the pad: drag down, flick up<br>✋ Lift your finger to cancel',
-  '↔ Drag sideways to aim<br>↓↑ Drag down, flick up to swing<br>✋ Let go to cancel',
-  'Ⓛ Left stick aims · LB RB clubs<br>Ⓡ Right stick: pull back, push forward<br>✋ Let it spring back to cancel<br>RT power swing · Ⓨ overview');
+const steps = (...lines) => lines.map(l => `<span>${l}</span>`).join('');
+const CONTROL_HINT = () => W3(steps('↔ Drag the course to aim', '↓↑ Pad: drag down, flick up', '✋ Lift your finger to cancel'),
+  steps('↔ Drag sideways to aim', '↓↑ Drag down, flick up to swing', '✋ Let go to cancel'),
+  steps('Ⓛ Left stick aims · LB RB clubs', 'Ⓡ Right stick: pull back, push forward', '✋ Let it spring back to cancel', 'RT power swing · Ⓨ overview'));
 function holeHint() {
   const s = G.holeDef.spotlight;
   if (!G.hintsShown.swing) return CONTROL_HINT();
@@ -619,30 +543,6 @@ function updateIdleHint(dt) {
   const now = performance.now();   // wall clock: a slow frame rate mustn't stretch the wait
   if (G.mode !== 'address' || swing.active || G.scoped || !G.idleSince) { G.idleSince = now; G.idleHint = false; return; }
   if (now - G.idleSince > 14000 && !G.idleHint) { hud.hint(CONTROL_HINT()); G.idleHint = true; }
-}
-
-function buildGraveyard(course, h) {
-  const g = new THREE.Group();
-  const bx = h.tee[0] - 8, bz = h.tee[1] - 9;
-  const place = (m, x, z, rot = 0.5) => { m.position.set(x, course.h(x, z) - 0.02, z); m.rotation.y = rot; g.add(m); };
-  place(W.buildTombstone([{ text: 'OLD TOM', font: 'bold 44px Georgia, serif' }, 'Club Pro', { text: 'Par was his religion', font: 'italic 22px Georgia, serif' }], true), bx, bz, 0.6);
-  const dead = graveyard().slice(-24).reverse();
-  dead.forEach((d, k) => {
-    const row = Math.floor(k / 6), col = k % 6;
-    place(W.buildTombstone([{ text: d.name, font: 'bold 32px Georgia, serif' }, { text: d.trait ?? '', font: 'italic 22px Georgia, serif' }, { text: `Hole ${d.hole} · ${d.date ?? ''}`, font: '18px Georgia, serif' }]),
-      bx - 1.6 - col * 1.1, bz + 1.2 + row * 1.2 - col * 0.3, 0.55);
-  });
-  const fence = new THREE.MeshStandardMaterial({ color: 0x3a2e28 });
-  for (let k = 0; k < 9; k++) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.8, 0.06), fence);
-    place(p, bx + 1.4 - k * 1.1, bz - 1.2 - k * 0.3, 0);
-    p.position.y += 0.4;
-  }
-  const nDead = graveyard().length;
-  const sign = W.buildLabel(nDead ? `⚰ ${nDead} BALL${nDead === 1 ? '' : 'S'} LOST` : '⚰ BALL CEMETERY', '#fff', 'rgba(40,30,30,0.75)');
-  sign.position.set(bx - 1.5, course.h(bx, bz) + 2.4, bz); sign.scale.set(2.4, 0.6, 1);
-  g.add(sign);
-  return g;
 }
 
 function vars() {
@@ -664,15 +564,17 @@ function stepClub(dir) {
   let i = CLUB_ORDER.indexOf(G.club);
   for (let k = 0; k < CLUB_ORDER.length; k++) { i = (i + dir + CLUB_ORDER.length) % CLUB_ORDER.length; if (clubAllowed(CLUB_ORDER[i])) { setClub(CLUB_ORDER[i]); return; } }
 }
-// TV mode: show the whole bar for a moment, then fold to the club in hand
+// show the whole bag for a moment, then fold it to the club in hand
 function unfoldClubs() {
   $('clubs').classList.remove('folded');
   clearTimeout(unfoldClubs.t); unfoldClubs.t = setTimeout(() => $('clubs').classList.add('folded'), 2600);
 }
 function setClub(id) {
   if (CLUBS[id] && !clubAllowed(id) && G.mode === 'address') { hud.hint(id === 'driver' ? 'Driver: tee shots only.' : 'Crazy golf: putter only.', 2200); renderClubs(); return; }
-  if (!CLUBS[id] || G.club === id) { renderClubs(); return; }
-  G.club = id; renderClubs(); sfx.tick(); unfoldClubs();
+  if (!CLUBS[id]) return;
+  if (G.club) unfoldClubs();   // you're choosing (autoClub clears it first, and stays quiet)
+  if (G.club === id) { renderClubs(); return; }
+  G.club = id; renderClubs(); sfx.tick();
   for (const [k, m] of Object.entries(club.userData.heads)) m.visible = k === id;
   if (G.mode === 'address' || G.mode === 'goose') snapAddressCam(true);
   G.previewDirty = true;
@@ -878,7 +780,7 @@ function spawnGeese() {
       g.mesh.userData.neckPivot.add(g.crown.crown); g.mesh.add(g.crown.aura);
     }
     if (g.boss) {
-      g.label ??= W.buildLabel('🪿 THE BOSS', '#fff', 'rgba(120,20,30,0.8)');
+      g.label ??= W.buildLabel('The Boss', '#e2553f', { icon: 'crown', rank: 3 });
       if (!g.label.parent) scene.add(g.label);
       g.label.visible = true;
     }
@@ -1047,8 +949,8 @@ function updateGoose(g, dt) {
   const flap = g.state === 'guard' ? 0.55 + Math.sin(g.phase * 2) * 0.1 : g.state === 'flee' || g.state === 'fetch' || g.state === 'fly' || g.state === 'relay' || (g.state === 'tug' && tug.yank > 0.3) ? Math.sin(g.phase * 22) * 0.9 : 0;
   u.wingL.rotation.z = -Math.abs(flap); u.wingR.rotation.z = Math.abs(flap);
   if (g.crown) { animateBossCrown(g.crown, g.phase); g.crown.aura.visible = !g.fly; }
-  if (g.puppetOf && g.label) scaleLabel(g.label, g.mesh.position, 1.7, 0.04);
-  if (g.boss && g.label) { scaleLabel(g.label, g.mesh.position, 3.4, 0.04); g.label.visible = G.mode !== 'title' && dist2(g, camera.position) > 10; }
+  if (g.puppetOf && g.label) pinTag(g.label, g.mesh.position, 1.5);
+  if (g.boss && g.label) { pinTag(g.label, g.mesh.position, 3); g.label.visible = G.mode !== 'title' && dist2(g, camera.position) > 10; }
 }
 // Fairness: at most two thefts per hole, never on the stroke right after one,
 // never near the cup, and every drop is a playable lie with no stroke added.
@@ -1121,14 +1023,14 @@ function grabBall(g) {
   G.stopGooseSong?.(); G.stopGooseSong = gooseSong({ transpose: g.boss ? -5 : 0 });
   if (swing.active) cancelSwing();
   setScope(false);
-  $('bulletLbl').textContent = '🪿 GOOSE CAM';
+  put('bulletLbl', '🪿 GOOSE CAM');
   $('letterbox').classList.add('show'); document.body.classList.add('bullet', 'goosecam');
   hud.hint('');
   if (g.taxi) {
     // Goose Taxi: no song, no tug. It just takes your ball for a short flight somewhere else.
     g.taxi = false; G.stopGooseSong?.(); G.stopGooseSong = null;
     g.state = 'fly'; g.target = taxiSpot(); g.flyT = 0;
-    $('bulletLbl').textContent = '🪿 GOOSE TAXI';
+    put('bulletLbl', '🪿 GOOSE TAXI');
     sfx.honk(2);
   }
 }
@@ -1161,7 +1063,7 @@ function endGooseCam() {
   G.stopGooseSong?.(); G.stopGooseSong = null;
   G.gooseCam = null;
   $('letterbox').classList.remove('show'); document.body.classList.remove('bullet', 'goosecam');
-  setTimeout(() => { if (!G.gooseCam) $('bulletLbl').textContent = bulletLbl(); }, 400);
+  setTimeout(() => { if (!G.gooseCam) put('bulletLbl', bulletLbl()); }, 400);
 }
 // Nature-documentary tracking shot: three-quarters in front of the goose and
 // to one side, so you can see your ball in its beak the whole way.
@@ -1226,7 +1128,7 @@ const READY_SECS = 1.1;
 let tugsThisSession = 0;
 function readyCard(id, big, verb, hand) {
   const el = $(id);
-  el.innerHTML = `${big}<small>GET READY: ${verb}</small><span class="hand">${hand}</span>`;
+  el.innerHTML = ico(`${big}<small>GET READY: ${verb}</small><span class="hand">${hand}</span>`);
   el.classList.add('show');
 }
 function startTug() {
@@ -1246,7 +1148,7 @@ function startTug() {
   Object.assign(tug, { active: true, p: 26, t: 0, ready: READY_SECS, rate: 0, acc: 0, yank: 0, nextYank: 1.1 + Math.random() * 0.5, last: new Map(), creak: 0, strength, wall: performance.now() });
   document.body.classList.add('tugging');
   G.mode = 'tug';
-  $('bulletLbl').textContent = '🪿 TUG OF WAR';
+  put('bulletLbl', '🪿 TUG OF WAR');
   $('tugHow').textContent = W3('Swipe like mad!', 'Hold click and shake!', 'Waggle the sticks! Mash Ⓐ!');
   $('tugFill').style.width = '26%'; $('tugEffort').style.width = '0%';
   $('tugTimer').textContent = `${TUG_SECS.toFixed(1)} s`;
@@ -1384,7 +1286,7 @@ function gooseRelay(g) {
   if (!to) { goosePunt(g); return; }   // nobody to pass to
   say('tugRelay', vars(), { bump: 14 });
   hud.banner('🏉 TRY!<small>a goose relay</small>', 1600);
-  G.mode = 'gooseCam'; $('bulletLbl').textContent = '🏉 GOOSE RUGBY';
+  G.mode = 'gooseCam'; put('bulletLbl', '🏉 GOOSE RUGBY');
   G.relay = { from: g, to, t: 0, phase: 'pass', passes: 1, ball: W.buildBall(0xffffff) };
   G.relay.ball.add(ballEyes.clone()); scene.add(G.relay.ball);
   g.yaw = Math.atan2(to.x - g.x, to.z - g.z);
@@ -1437,7 +1339,7 @@ function updateRelay(dt) {
 function gooseBrood(g) {
   say('tugBrood', vars(), { bump: 12 });
   hud.banner('🥚 BROODED<small>your ball is an egg now</small>', GOOSE_BEAT_MS);
-  G.mode = 'gooseCam'; $('bulletLbl').textContent = '🥚 BROODING';
+  G.mode = 'gooseCam'; put('bulletLbl', '🥚 BROODING');
   G.brood = { g, t: 0 };
   sfx.honk(1);
 }
@@ -1485,7 +1387,7 @@ function startChore(kind, { sand = false, then = startWalk } = {}) {
     cells, n, dirty, prog: 0,
     strips: Array(8).fill(0), peeled: 0, drag: null, cur: { x: CH.W / 2, y: CH.W / 2 }, spraying: false, padDown: false, keyAt: 0 });
   G.mode = 'chore'; document.body.classList.add('choring');
-  $('choreTitle').textContent = kind === 'wash' ? '🚿 POWER WASH IT!' : '🥔 PEEL THE POTATO!';
+  put('choreTitle', kind === 'wash' ? '🚿 POWER WASH IT!' : '🥔 PEEL THE POTATO!');
   $('choreHow').textContent = kind === 'wash' ? W3('Drag all over the ball.', 'Drag to spray it clean.', 'Left stick aims · hold Ⓐ sprays') : W3('Swipe down to peel strips.', 'Drag down to peel strips.', 'Flick Ⓡ down to peel.');
   readyCard('choreReady', kind === 'wash' ? (sand ? '🏖️ SAND. IN EVERY DIMPLE.' : '🪿 GOOSE MUCK. EVERYWHERE.') : '🥔 IT HARD-BOILED INTO A POTATO', kind === 'wash' ? W3('SCRUB IT: DRAG ALL OVER', 'DRAG TO SPRAY', 'AIM Ⓛ · HOLD Ⓐ') : W3('SWIPE DOWN TO PEEL', 'DRAG DOWN TO PEEL', 'FLICK Ⓡ DOWN'), kind === 'wash' ? '🚿' : '🔪');
   $('chore').classList.remove('hidden');
@@ -1615,7 +1517,7 @@ function goosePond(g) {
   const p = nearPond(g);
   say('tugPond', vars(), { bump: 14 });
   hud.banner('🎣 HAMMER THROW<small>free fish, no penalty</small>', GOOSE_BEAT_MS);
-  G.mode = 'gooseCam'; $('bulletLbl').textContent = '🎣 HAMMER THROW';
+  G.mode = 'gooseCam'; put('bulletLbl', '🎣 HAMMER THROW');
   const [cx, cz, rx, rz] = p.e;
   const vx = g.x - cx, vz = g.z - cz, L = Math.hypot(vx, vz) || 1, k = 0.5 * Math.min(rx, rz);
   let tx = cx + vx / L * k, tz = cz + vz / L * k;
@@ -1713,7 +1615,7 @@ function gooseBunker(g) {
   g.target = { x: best.x, z: best.z };
   g.flyT = 0;
   G.mode = 'gooseCam';   // keep filming the flight
-  $('bulletLbl').textContent = '🪿 AIRLIFT';
+  put('bulletLbl', '🪿 AIRLIFT');
   sfx.honk(2);
 }
 function landGooseFlight(g) {
@@ -1754,7 +1656,6 @@ function gooseSwallow(g) {
     say('tugSwallow', vars(), { bump: 22 });
     hud.banner(`🪿 GULP.<small>${esc(b.name)} has been eaten. R.I.P.</small>`, GOOSE_BEAT_MS);
     G.ballIdx = nextAliveIdx();
-    renderBag();
     const nb = bag();
     setTimeout(() => { sfx.newBall(); hud.toast(`Hi, I'm <b>${esc(nb.name)}</b>. Be gentle.`); G.ballTagT = 4; G.ballTagFull = true; }, 2600);
   }
@@ -2527,26 +2428,6 @@ function computeDocks(course, h) {
   }
   return docks;
 }
-function buildDock(d) {
-  const g = new THREE.Group();
-  const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.95 }), post = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 1 });
-  const dx = d.tip.x - d.land.x, dz = d.tip.z - d.land.z, L = Math.hypot(dx, dz);
-  const top = Math.max(d.level + 0.35, G.course.h(d.land.x, d.land.z) + 0.15);
-  g.position.set(d.land.x, top, d.land.z);
-  g.rotation.y = Math.atan2(dx, dz);
-  for (let i = 0; i < Math.ceil(L / 0.6); i++) {
-    const plank = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.08, 0.5), wood);
-    plank.position.set((Math.random() - 0.5) * 0.06, 0, 0.3 + i * 0.6); plank.rotation.y = (Math.random() - 0.5) * 0.05;
-    plank.castShadow = plank.receiveShadow = true; g.add(plank);
-  }
-  for (let i = 0; i <= Math.ceil(L / 2.4); i++) for (const sx of [-0.7, 0.7]) {
-    const z = Math.min(L, i * 2.4), wx = d.land.x + dx / L * z, wz = d.land.z + dz / L * z;
-    const ground = Math.min(G.course.h(wx, wz), d.level - 0.6), hgt = top - ground + 0.3;
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, hgt, 6), post);
-    p.position.set(sx, 0.25 - hgt / 2, z); g.add(p);
-  }
-  return g;
-}
 function dockFor(splash) {
   const docks = G.docks ?? [];
   if (!docks.length) return null;
@@ -2575,7 +2456,7 @@ function startAngler(end, from, dock = null, opts = {}) {
   ballMesh.visible = false;
   Object.assign(angler, { active: true, t: 0, tension: 30, progress: 0, reeling: false, ph1: Math.random() * 6, ph2: Math.random() * 6, splash: { x: end.x, z: end.z }, from, dock, free, pondToss: !!opts.pondToss });
   if (avatar) avatar.visible = false;   // first person on the dock: it's your rod
-  $('anglerTitle').textContent = `🎣 Save ${bag().name}!`;
+  put('anglerTitle', `🎣 Save ${esc(bag().name)}!`);
   angler.ready = READY_SECS;
   readyCard('anglerReady', `🎣 ${esc(bag().name).toUpperCase()} IS SINKING!`, W3('HOLD THE BUTTON', 'HOLD SPACE OR CLICK', 'HOLD Ⓐ OR RT'), '✊');
   $('anglerTimer').textContent = `${(free ? 5 : 7).toFixed(1)} s`; $('reelFill').style.width = '0%';
@@ -2654,7 +2535,6 @@ function endAngler(won, why) {
     say('snap', vars(), { bump: 20 });
     hud.banner(`✝ ${esc(b.name)}<small>${why === 'slip' ? 'slipped the hook' : 'the line snapped'} · ${esc(b.trait.label)} · R.I.P.</small>`, 2600);
     if (!b.range) G.ballIdx = nextAliveIdx();
-    renderBag();
     const nb = bag();
     if (G.ballIdx >= G.bag.length) setTimeout(() => say('rangeBall', vars(), { bump: 10 }), 2700);
     else setTimeout(() => { sfx.newBall(); hud.toast(`Hi, I'm <b>${esc(nb.name)}</b>. Be gentle.`); G.ballTagT = 4; G.ballTagFull = true; }, 2700);
@@ -2694,7 +2574,7 @@ function holeOut(s, afterScare) {
   sfx.holed();
   hud.banner(`${name}<small>${n} stroke${n === 1 ? '' : 's'}${G.room ? '' : ` · ghost ${G.ghost.strokes.length}`}</small>`, 2600);
   roomSendProgress();
-  for (let k = 0; k < 6; k++) setTimeout(() => burst(G.cup.x, G.course.h(G.cup.x, G.cup.z) + 0.3, G.cup.z, 40, CONFETTI[k], { speed: 4, up: 6, life: 2, grav: 5 }), k * 90);
+  for (let k = 0; k < 6; k++) setTimeout(() => burst(G.cup.x, G.course.h(G.cup.x, G.cup.z) + 0.3, G.cup.z, 40, CONFETTI[k], { speed: 4, up: 6, life: 2, grav: 5, kind: 'paper' }), k * 90);
   say(n === 1 ? 'ace' : 'holed', vars(), { bump: diff <= 0 ? -40 : -15 });
   updateRace();
   G.race.round += n - G.ghost.strokes.length;
@@ -2714,7 +2594,7 @@ function crownCeremony() {
     if (G.mode !== 'holed') return;
     const a = G.crown?.away ?? { x: 0, z: -1 }, side = (k % 3 - 1) * 9, fwd = 14 + (k % 2) * 10;
     const x = px + a.x * fwd - a.z * side, z = pz + a.z * fwd + a.x * side, y = py + 12 + (k % 3) * 3;
-    burst(x, y, z, 130, CONFETTI[k % CONFETTI.length], { speed: 9, up: 1, life: 2.4, grav: 2.5, spread: 1 });
+    burst(x, y, z, 130, CONFETTI[k % CONFETTI.length], { speed: 9, up: 1, life: 2.4, grav: 2.5, spread: 1, kind: 'spark' });
     sfx.thump();
   }, 250 + k * 420);
   const sd = env.sunDir, away = Math.hypot(sd.x, sd.z) > 0.05 ? { x: sd.x / Math.hypot(sd.x, sd.z), z: sd.z / Math.hypot(sd.x, sd.z) } : { x: 0, z: -1 };
@@ -2839,14 +2719,14 @@ const HOLES_LAST = () => G.holeIdx === HOLES.length - 1 ? G.holeDef : null;
 // wheel to its answer. Draws are seeded per player (and per room member), so
 // a reload can't re-roll and everyone sees 7 of the same 8 wedges a round.
 const POWERUPS = [
-  { id: 'bucket', emoji: '🪣', name: 'Bucket Cup', desc: 'Cup is way bigger this hole.', color: '#4fd39a', kind: 'good', hole: { cupR: 0.45 } },
-  { id: 'ghost', emoji: '👻', name: 'Ghost Ball', desc: 'Ghost through all scenery this hole.', color: '#7ff6ff', kind: 'good', hole: { noTrees: true } },
-  { id: 'ring', emoji: '🛟', name: 'Life Ring', desc: 'One free escape: sand, water, OOB.', color: '#ff9a3c', kind: 'good', hole: { lifeRing: 1 } },
-  { id: 'moon', emoji: '🌙', name: 'Moon Boots', desc: 'Next shot floats on moon gravity.', color: '#9aa8ff', kind: 'chaotic', shot: { airGravity: 0.5 } },
-  { id: 'pogo', emoji: '🦘', name: 'Pogo Ball', desc: 'Next shot bounces like a superball.', color: '#ffc84a', kind: 'chaotic', shot: { bounce: 2.2 } },
-  { id: 'sic', emoji: '🪿', name: "Sic 'Em", desc: 'A goose mugs the leader.', color: '#f4f4f4', kind: 'chaotic', hole: { sic: true } },
-  { id: 'banana', emoji: '🍌', name: 'Banana Ball', desc: 'Next shot swerves hard left.', color: '#ffe066', kind: 'cursed', shot: { banana: true } },
-  { id: 'bait', emoji: '🍞', name: 'Goose Bait', desc: 'A goose is coming for your ball.', color: '#ff6f61', kind: 'cursed', hole: { bait: true } },
+  { id: 'bucket', emoji: '🪣', name: 'Bucket Cup', desc: 'Cup is way bigger this hole.', color: '#5fa56b', kind: 'good', hole: { cupR: 0.45 } },
+  { id: 'ghost', emoji: '👻', name: 'Ghost Ball', desc: 'Ghost through all scenery this hole.', color: '#9fdbe0', kind: 'good', hole: { noTrees: true } },
+  { id: 'ring', emoji: '🛟', name: 'Life Ring', desc: 'One free escape: sand, water, OOB.', color: '#e8674d', kind: 'good', hole: { lifeRing: 1 } },
+  { id: 'moon', emoji: '🌙', name: 'Moon Boots', desc: 'Next shot floats on moon gravity.', color: '#8a6bb0', kind: 'chaotic', shot: { airGravity: 0.5 } },
+  { id: 'pogo', emoji: '🦘', name: 'Pogo Ball', desc: 'Next shot bounces like a superball.', color: '#e9b44c', kind: 'chaotic', shot: { bounce: 2.2 } },
+  { id: 'sic', emoji: '🪿', name: "Sic 'Em", desc: 'A goose mugs the leader.', color: '#fff6e0', kind: 'chaotic', hole: { sic: true } },
+  { id: 'banana', emoji: '🍌', name: 'Banana Ball', desc: 'Next shot swerves hard left.', color: '#ffd84f', kind: 'cursed', shot: { banana: true } },
+  { id: 'bait', emoji: '🍞', name: 'Goose Bait', desc: 'A goose is coming for your ball.', color: '#b07a4a', kind: 'cursed', hole: { bait: true } },
 ];
 function fnv1a(str) { let h = 2166136261; for (const c of String(str)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 function drawWheelOrder() {
@@ -2895,7 +2775,7 @@ function updateWheel(dt) {
     landPowerUp(p);   // first: Sic 'Em may turn into Bodyguard
     const pu = G.powerUp ?? p;
     // (S11) the wheel's words and the chip's words come from the same power-up; curses wear a skull
-    $('wheelOut').innerHTML = `<b>${pu.kind === 'cursed' ? '☠️ ' : ''}${pu.emoji} ${esc(pu.name)}</b>${esc(powerDesc(pu))}`;
+    put('wheelOut', `<b>${pu.kind === 'cursed' ? '☠️ ' : ''}${pu.emoji} ${esc(pu.name)}</b>${esc(powerDesc(pu))}`);
     $('wheelOut').classList.toggle('curse', pu.kind === 'cursed');
     sfx.wheelLand ? sfx.wheelLand(p.kind !== 'cursed') : sfx.calledIt();
   }
@@ -2910,7 +2790,7 @@ function finishWheel() {
   G.wheel = null;
   renderPowerChip();
   // (S10) the very first tee: the controls go up once the wheel is done, and stay until you swing
-  if (!G.hintsShown.swing && G.mode === 'address') hud.hint(CONTROL_HINT(), 0, { stay: true });
+  if (!G.hintsShown.swing && G.mode === 'address') hud.hint(CONTROL_HINT(), 12000, { stay: true });
 }
 const powerDesc = p => p.id === 'banana' && G.holeIdx % 2 === 1 ? 'Next shot swerves hard right.'
   : p.id === 'sic' && G.powerUp?.taxi ? 'A goose relocates your next lie.'
@@ -2937,7 +2817,7 @@ function renderPowerChip() {
   const live = p && p.landed && !G.wheel && (p.hole || p.shotLeft > 0) && !(p.lifeRing === 0);
   el.classList.toggle('hidden', !live);
   if (live) {
-    el.innerHTML = `<span class="e">${p.kind === 'cursed' ? '☠️' : ''}${p.emoji}</span> <b>${esc(p.name)}</b> · ${esc(powerDesc(p))}`;
+    el.innerHTML = ico(`<span class="e">${p.kind === 'cursed' ? '☠️' : ''}${p.emoji}</span><span><b>${esc(p.name)}</b> ${esc(powerDesc(p))}</span>`);
     el.classList.toggle('curse', p.kind === 'cursed');
     el.classList.remove('mini'); clearTimeout(renderPowerChip.t);
     if (narrow()) renderPowerChip.t = setTimeout(() => el.classList.add('mini'), 2500);   // shrinks to its emoji; tap to read it again
@@ -3000,7 +2880,7 @@ function waitingFor() {
   return [...rivals.values()].filter(r => r.online && !r.prog?.done && (r.prog?.scores?.length ?? 0) < h && !skipped.has(r.id));
 }
 // only touch the wait line when it changes, so its button survives the 0.5 s refresh
-function setWait(html) { const el = $('betweenWait'); if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; } }
+function setWait(html) { const el = $('betweenWait'); if (el.dataset.h !== html) { el.innerHTML = ico(html); el.dataset.h = html; } }
 function renderBetween() {
   const n = G.holeScores[G.holeIdx], par = G.holeDef.par;
   const done = G.holeScores.filter(Number.isInteger);
@@ -3014,7 +2894,7 @@ function renderBetween() {
   const st = $('betweenStand');
   if (G.room) {
     const rows = standings();
-    st.innerHTML = rows.map(x => `<li class="${x.me ? 'me' : ''}${x.online ? '' : ' off'}">${whoHTML(x.color, x.char)}${x.tie ? 'T' : ''}${x.pos}. ${esc(x.name)}${x.idle ? ' 💤' : x.online ? '' : ' 📴'}<b>${fmtPar(x.toPar)}</b><small>${thruTxt(x)}</small></li>`).join('');
+    st.innerHTML = rows.map(x => `<li class="${x.me ? 'me' : ''}${x.online ? '' : ' off'}">${whoHTML(x.color, x.char)}${x.tie ? 'T' : ''}${x.pos}. ${esc(x.name)}${x.idle ? ico(' 💤') : x.online ? '' : ico(' 📴')}<b>${fmtPar(x.toPar)}</b><small>${thruTxt(x)}</small></li>`).join('');
   } else st.innerHTML = '';
   const wait = waitingFor(), btn = $('betweenGo');
   document.body.classList.toggle('waiting', wait.length > 0);
@@ -3022,10 +2902,10 @@ function renderBetween() {
   if (wait.length) {
     const w = G.between.watching;
     setWait(esc(`Waiting for ${wait.map(r => r.name + (isIdle(r) ? ' 💤' : '')).join(', ')}…${w ? ` 👀 ${w.name}` : ''}`));
-    btn.disabled = !late; btn.textContent = late ? 'Go on without them ▶' : `Go on without them in ${left} s`;
+    btn.disabled = !late; btn.innerHTML = ico(late ? 'Go on without them ▶' : `Go on without them in ${left} s`);
   } else {
     setWait(G.room ? 'Everyone is in!' : '');
-    btn.disabled = false; btn.textContent = `Hole ${G.holeIdx + 2} ▶`;
+    btn.disabled = false; btn.innerHTML = ico(`Hole ${G.holeIdx + 2} ▶`);
     // (round 8, S6) a soft regroup: offer, never force, a wait for a friend two holes back
     const lag = straggler(), rg = G.between.regroup && rivals.get(G.between.regroup);
     if (rg) setWait(`⏸ Waiting for <b>${esc(rg.name)}</b> to catch up.`);
@@ -3128,7 +3008,7 @@ function updateMoney(dt) {
 function startMoney(r) {
   G.moneyPutts = (G.moneyPutts ?? 0) + 1; r.moneyWatched = r.prog.strokes;
   G.money = { r, t: 0, watching: r };
-  $('moneyStrip').querySelector('span').innerHTML = `💰 <b>${esc(r.name)}</b>'s money putt`;
+  $('moneyStrip').querySelector('span').innerHTML = ico(`💰 <b>${esc(r.name)}</b>'s money putt`);
   document.body.classList.add('money');
   hud.banner(`💰 MONEY PUTT<small>${esc(r.name)} to putt</small>`, 2200);
   sfx.slowmo?.();
@@ -3251,7 +3131,7 @@ function endKnock(s) {
 }
 function offerPutBack(spot) {
   const el = $('gimme');
-  el.innerHTML = `💥 Knocked. Put it back? <button id="gimmeYes">Put back (R)</button>`;
+  el.innerHTML = ico(`💥 Knocked. Put it back? <button id="gimmeYes">Put back (R)</button>`);
   el.classList.remove('hidden');
   const strokes = G.strokes;
   const take = () => {
@@ -3297,7 +3177,7 @@ function onSabotageResult(r, rest) {
   const [outcome, m] = [rest[0], +rest[1]];
   const f = SAB_LINES[outcome]; if (!f) return;
   const line = f(esc(r.name), Number.isFinite(m) ? m : -1);
-  if (outcome === 'honked' || outcome === 'seen') feed(line); else { hud.toast(line); sfx.react?.('laugh'); }
+  if (outcome === 'honked' || outcome === 'seen') feed(ico(line)); else { hud.toast(line); sfx.react?.('laugh'); }
 }
 // one line per spectator tool, the first time you use it this session
 const TOOL_TIPS = { possess: 'Tap their course: your goose walks there.', honk: 'Your goose honks at them.', gimme: 'Concede their short putt.', teeth: 'Your goose goes for their ball.', stand: 'Tap the rough: your umbrella blocks balls.' };
@@ -3308,7 +3188,7 @@ function toolTip(act) {
 }
 function sendTeeth(w, trick) {
   if (!canTeeth(w)) return;
-  if (sendEmote('teeth', w.id, `${myHole()}:${w.prog.strokes}:${trick}`, { state: true })) { G.teethUsed = true; feed(`🦷 Your goose is on its way to <b>${esc(w.name)}</b>`); }
+  if (sendEmote('teeth', w.id, `${myHole()}:${w.prog.strokes}:${trick}`, { state: true })) { G.teethUsed = true; feed(ico(`🦷 Your goose is on its way to <b>${esc(w.name)}</b>`)); }
 }
 function onTeeth(ev, r, rest) {
   const [strokes, trick] = [+rest[0], rest[1]];
@@ -3323,7 +3203,7 @@ function onTeeth(ev, r, rest) {
     for (let k = 0; k < 12; k++) { const a = Math.random() * 6.3, x = G.ball.x + Math.cos(a) * 15, z = G.ball.z + Math.sin(a) * 15; if (validLand(x, z)) { p.x = x; p.z = z; break; } }
     burst(p.x, G.course.h(p.x, p.z) + 0.6, p.z, 20, 0xffffff, { speed: 2, up: 2, life: 1 });
   }
-  scene.remove(p.label); p.label = W.buildLabel(`🦷 ${r.name}`, '#fff', 'rgba(170,20,30,0.85)'); scene.add(p.label);
+  scene.remove(p.label); p.label = W.buildLabel(r.name, '#e2553f', { icon: 'tooth', when: 'hold', rank: 3 }); scene.add(p.label);
   sfx.honk(2);
   hud.hint(`🦷 ${esc(r.name)}'s goose wants your ball.`, 5000);
   say('teeth', { ...vars(), rival: r.name }, { bump: 12 });
@@ -3372,10 +3252,10 @@ function ropeOk(x, z) {
 function standTap(e) {
   if (!G.standMode) return false;
   const now = performance.now();
-  if ([...rivals.values()].some(r => r.playing)) { feed('☂️ <small>ball in the air</small>'); return true; }
+  if ([...rivals.values()].some(r => r.playing)) { feed(ico('☂️ <small>ball in the air</small>')); return true; }
   if (now - (G.standAt ?? 0) < 3000) return true;
   const p = groundAt(e.clientX, e.clientY); if (!p) return true;
-  if (!ropeOk(p.x, p.z)) { feed('☂️ Behind the ropes, please.'); return true; }
+  if (!ropeOk(p.x, p.z)) { feed(ico('☂️ Behind the ropes, please.')); return true; }
   if (sendEmote('stand', '', `${myHole()}:${p.x.toFixed(1)}:${p.z.toFixed(1)}`)) { G.standAt = now; G.myFan = { x: +p.x.toFixed(1), z: +p.z.toFixed(1) }; sfx.fwump?.(); }
   return true;
 }
@@ -3473,12 +3353,13 @@ function makeAvatar() {
   if (avatar?.userData.key === key) return;                    // the title card already made it
   if (avatar) { scene.remove(avatar); avatar.traverse(o => o.skeleton?.dispose()); }
   avatar = buildGolfer(charId(), tint); avatar.userData.key = key;
+  const [sleeve, skin] = ARMS[charId()]; club.userData.dress(ROOM_SLEEVES.has(charId()) ? tint ?? sleeve : sleeve, skin);
   avatar.visible = false; scene.add(avatar);
   return gfx.warm(avatar, { rehearse: G.mode === 'title' });
 }
 function renderCharPick() {
   const cur = charId();
-  $('charPick').innerHTML = GOLFERS.map(g => `<button type="button" class="cp${g.id === cur ? ' on' : ''}" data-id="${g.id}" title="${esc(g.blurb)}">${portraits[g.id] ? `<img alt="" src="${portraits[g.id]}">` : '<i>🏌️</i>'}<b>${esc(g.name)}</b></button>`).join('');
+  $('charPick').innerHTML = GOLFERS.map(g => `<button type="button" class="cp${g.id === cur ? ' on' : ''}" data-id="${g.id}" title="${esc(g.blurb)}">${portraits[g.id] ? `<img alt="" src="${portraits[g.id]}">` : icon('golfer')}<b>${esc(g.name)}</b></button>`).join('');
   $('charBlurb').textContent = GOLFERS.find(g => g.id === cur)?.blurb ?? '';
 }
 const portraits = {};
@@ -3792,7 +3673,7 @@ function updateHonkStrike(dt) {
     if (!paused && !S.escaped && (G.mode === 'address' || swing.active)) S.t += dt;
     const left = Math.max(0, S.clock - S.t);
     const n = Math.ceil(left);
-    if (n !== S.tick && n > 0) { S.tick = n; $('strikeClock').textContent = `📻 ${n}`; sfx.tick(); if (n <= 3) sfx.honk(1); }
+    if (n !== S.tick && n > 0) { S.tick = n; put('strikeClock', `📻 ${n}`); sfx.tick(); if (n <= 3) sfx.honk(1); }
     V.ring.material.opacity = 0.55 + 0.4 * Math.abs(Math.sin(performance.now() / 180));
     // the squadron arrives over the zone as the clock ends
     const k = clamp(S.t / S.clock, 0, 1);
@@ -4026,7 +3907,7 @@ function startSasquack(tree, { fromTheft = false } = {}) {
   camAt.y = Math.max(camAt.y, G.course.h(camAt.x, camAt.z) + 1.6);
   const shot = sasqShot(tree, ux / L, uz / L, L, camAt);
   G.sasq = { t: 0, tree, top, ux: ux / L, uz: uz / L, camAt, ...shot, plan: planSasquack(), fired: {}, pine: null, mushroom: null, fromTheft };
-  $('bulletLbl').textContent = '🦶 SASQUACK CAM';
+  put('bulletLbl', '🦶 SASQUACK CAM');
   $('letterbox').classList.add('show'); document.body.classList.add('bullet');
   setAmbience(0.4); sfx.growl?.();
   sendEmote('sasquack', '', String(G.holeIdx + 1));
@@ -4180,7 +4061,7 @@ function gooseStash(g) {
   g.state = 'fly'; g.carry = true; g.stash = tree;
   const held = W.buildBall(0xffffff); held.add(ballEyes.clone()); g.mesh.userData.carry.add(held);
   g.target = { x: tree.x, z: tree.z }; g.flyT = 0;
-  G.mode = 'gooseCam'; $('bulletLbl').textContent = '🌲 STASH';
+  G.mode = 'gooseCam'; put('bulletLbl', '🌲 STASH');
   sfx.honk(2);
 }
 
@@ -4191,15 +4072,8 @@ function gooseStash(g) {
 function buildChests(h, group) {
   G.chests = [];
   for (const [x, z] of h.lootChests ?? []) {
-    const y = G.course.h(x, z), c = new THREE.Group();
-    const olive = new THREE.MeshStandardMaterial({ color: 0x55602e, roughness: 0.8 }), stripe = new THREE.MeshStandardMaterial({ color: 0xffc72c, emissive: 0x403000, roughness: 0.6 });
-    const box = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.8, 0.9), olive); box.position.y = 0.4;
-    const band = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.14, 0.94), stripe); band.position.y = 0.5;
-    const lid = new THREE.Group(); lid.position.set(0, 0.8, -0.45);
-    const lidBox = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.16, 0.94), olive); lidBox.position.set(0, 0.08, 0.45); lid.add(lidBox);
-    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.0, depthWrite: false })); glow.position.y = 0.9;
-    c.add(box, band, lid, glow); c.position.set(x, y, z); c.rotation.y = Math.atan2(G.holeDef.tee[0] - x, G.holeDef.tee[1] - z);
-    c.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    const c = W.buildChest(), { lid, glow } = c.userData;
+    c.position.set(x, G.course.h(x, z), z); c.rotation.y = Math.atan2(h.tee[0] - x, h.tee[1] - z);
     group.add(c);
     G.chests.push({ x, z, open: false, lid, glow });
   }
@@ -4217,7 +4091,7 @@ function maybeLoot() {
     anim();
     const y = G.course.h(ch.x, ch.z);
     burst(ch.x, y + 1, ch.z, 50, 0xffd34d, { speed: 3, up: 4, life: 1.4, grav: 3 });
-    burst(ch.x, y + 1, ch.z, 30, 0x9ae07a, { speed: 2.5, up: 3, life: 1.2, grav: 3 });
+    burst(ch.x, y + 1, ch.z, 30, 0x9ae07a, { speed: 2.5, up: 3, life: 1.2, grav: 3, kind: 'paper' });
     sfx.catchBall(); sfx.wheelLand?.(true);
     hud.banner(`🎁 SUPPLY DROP!<small>${p.emoji} ${esc(p.name)}</small>`, 2200);
     return true;
@@ -4239,17 +4113,12 @@ function setupHoleExtras(h, group) {
   if (h.mini) group.add(W.buildCrazyGolf(G.course, h));
   rackPins(h);
   if (h.tombs) {
-    // a few engraved stones, cloned (shared geometry and textures) across the plot
     const dead = graveyard().slice(-5).map(d => d.name);
     const names = [...dead, 'HERE LIES PAR', 'GERALD (AGAIN)', 'A GOOD LIE', 'FORE', 'MULLIGAN'].slice(0, 6);
-    const variants = names.map(n => W.buildTombstone([{ text: n, font: 'bold 30px Georgia, serif' }, { text: 'R.I.P.', font: 'italic 24px Georgia, serif' }]));
-    for (const t of placeTombs(G.course, h)) {
-      const m = variants[t.k % variants.length].clone();
-      m.position.set(t.x, t.y - 0.03, t.z);
-      m.rotation.set(0, t.rot + Math.atan2(h.tee[0] - t.x, h.tee[1] - t.z), t.lean);
-      m.scale.setScalar(1.25);
-      group.add(m);
-    }
+    group.add(W.buildGraves(placeTombs(G.course, h).map(t => ({
+      lines: [names[t.k % names.length], { text: 'R.I.P.', size: 30 }], x: t.x, y: t.y - 0.03, z: t.z,
+      rot: t.rot + Math.atan2(h.tee[0] - t.x, h.tee[1] - t.z), lean: t.lean, scale: 1.25, candle: t.k % 5 === 0, flowers: t.k % 7 === 3,
+    })), { seed: 7 }));
   }
 }
 // The windmill never stops. Each shot starts from the blades' phase at that
@@ -4330,7 +4199,7 @@ function bowlingVerdict() {
     PINS.done = true;
     const strike = PINS.before === PINS.list.length;
     hud.banner(strike ? '🎳 STRIKE!' : '🎳 SPARE', 1800);
-    for (let k = 0; k < 4; k++) setTimeout(() => burst(PINS.def.at[0], G.course.h(PINS.def.at[0], PINS.def.at[1]) + 1, PINS.def.at[1] - 1.5, 40, CONFETTI[k], { speed: 4, up: 6, life: 2, grav: 5 }), k * 90);
+    for (let k = 0; k < 4; k++) setTimeout(() => burst(PINS.def.at[0], G.course.h(PINS.def.at[0], PINS.def.at[1]) + 1, PINS.def.at[1] - 1.5, 40, CONFETTI[k], { speed: 4, up: 6, life: 2, grav: 5, kind: 'paper' }), k * 90);
     say('strike', vars(), { bump: strike ? -20 : -8 });
     if (strike) moment(40, `Bowled a strike with ten geese on hole ${G.holeIdx + 1}`);
     return true;
@@ -4560,7 +4429,7 @@ function sendChat(id) {
 function bubble(r, text) {
   if (!r.mesh?.visible || r.prog?.hole !== myHole() || dist2(r.mesh.position, G.ball) < 4) return;
   if (r.bubble) scene.remove(r.bubble);
-  r.bubble = W.buildLabel(text, '#ffffff', 'rgba(20,16,40,0.88)'); scene.add(r.bubble);
+  r.bubble = W.buildLabel(text, r.hex, { when: 'hold', rank: 4 }); scene.add(r.bubble);
   r.bubbleUntil = performance.now() + 2800;
 }
 function feed(html) {
@@ -4646,23 +4515,23 @@ function renderEmoteButtons() {
   const low = emoteTokens() < 1;
   const w = G.between?.watching;
   let html = Object.entries(REACTS).map(([k, e], i) => `<button data-react="${k}" ${low ? 'disabled' : ''} title="${k} (${i + 1})">${e}</button>`).join('')
-    + `<button data-act="chat" aria-expanded="${!!G.chatPick}">💬</button>`;
+    + ico(`<button data-act="chat" aria-label="Quick chat" aria-expanded="${!!G.chatPick}">💬</button>`);
   if (G.chatPick) {
     html += Object.entries(CHATS).map(([k, t]) => `<button data-chat="${k}" ${low ? 'disabled' : ''}>${esc(t)}</button>`).join('');
     if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
     return;
   }
   if (w) {
-    html += `<button data-act="possess" title="${TOOL_TIPS.possess}" ${low ? 'disabled' : ''}>${G.possess ? '🪿 Tap the course' : '🪿 Be the goose'}</button>`;
+    html += ico(`<button data-act="possess" title="${TOOL_TIPS.possess}" ${low ? 'disabled' : ''}>${G.possess ? '🪿 Tap the course' : '🪿 Be the goose'}</button>`);
     const p = w.prog;
     const gimmeable = p && !w.playing && p.rest && !p.holed && p.hole === myHole() && Math.hypot(p.rest.x - G.cup.x, p.rest.z - G.cup.z) <= 1.0 && G.course.surf(p.rest.x, p.rest.z) !== 'rough';
-    if (gimmeable && G.gimmeSent !== `${w.id}:${p.strokes}`) html += `<button data-act="gimme">🤝 Gimme</button>`;
-    if (G.possess) html += `<button data-act="honk">📢 Honk</button>`;
-    if (G.teethPick) html += ['brood|🥚 Brood it', 'relay|🏉 Relay it', 'any|🎲 Surprise me'].map(x => { const [k, l] = x.split('|'); return `<button data-teeth="${k}">${l}</button>`; }).join('');
-    else if (canTeeth(w)) html += `<button data-act="teeth">🦷 Go for the ball</button>`;
+    if (gimmeable && G.gimmeSent !== `${w.id}:${p.strokes}`) html += ico('<button data-act="gimme">🤝 Gimme</button>');
+    if (G.possess) html += ico('<button data-act="honk">📢 Honk</button>');
+    if (G.teethPick) html += ['brood|🥚 Brood it', 'relay|🏉 Relay it', 'any|🎲 Surprise me'].map(x => { const [k, l] = x.split('|'); return ico(`<button data-teeth="${k}">${l}</button>`); }).join('');
+    else if (canTeeth(w)) html += ico('<button data-act="teeth">🦷 Go for the ball</button>');
   }
   const flying = [...rivals.values()].some(r => r.playing);
-  html += `<button data-act="stand" ${flying ? 'disabled' : ''}>${flying ? '☂️ Ball in the air' : G.standMode ? '☂️ Tap the rough' : '☂️ Stand here'}</button>`;
+  html += ico(`<button data-act="stand" ${flying ? 'disabled' : ''}>${flying ? '☂️ Ball in the air' : G.standMode ? '☂️ Tap the rough' : '☂️ Stand here'}</button>`);
   if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
 }
 $('emotes').addEventListener('click', e => {
@@ -4680,7 +4549,7 @@ $('emotes').addEventListener('click', e => {
   else if (b.dataset.act === 'honk') { if (G.possessWp && sendEmote('possess', w.id, `${myHole()}:${G.possessWp.x.toFixed(1)}:${G.possessWp.z.toFixed(1)}:1`)) sfx.honk(1); }
   else if (b.dataset.act === 'gimme') {
     const p = w.prog;
-    if (sendEmote('gimme', w.id, `${myHole()}:${p.strokes}`)) { G.gimmeSent = `${w.id}:${p.strokes}`; feed(`🤝 Gimme offered to <b>${esc(w.name)}</b>`); }
+    if (sendEmote('gimme', w.id, `${myHole()}:${p.strokes}`)) { G.gimmeSent = `${w.id}:${p.strokes}`; feed(ico(`🤝 Gimme offered to <b>${esc(w.name)}</b>`)); }
   }
   renderEmoteButtons();
 });
@@ -4698,7 +4567,7 @@ function groundAt(clientX, clientY) {
 function possessTap(e) {
   const w = G.between?.watching; if (!w || !G.possess) return false;
   const now = performance.now();
-  if (now - (G.possessAt ?? 0) < 2000) { feed('🪿 <small>the goose is busy</small>'); return true; }
+  if (now - (G.possessAt ?? 0) < 2000) { feed(ico('🪿 <small>the goose is busy</small>')); return true; }
   const p = groundAt(e.clientX, e.clientY); if (!p) return true;
   if (sendEmote('possess', w.id, `${myHole()}:${p.x.toFixed(1)}:${p.z.toFixed(1)}:0`)) {
     G.possessAt = now; G.possessWp = p;
@@ -4722,7 +4591,7 @@ function puppetGo(r, x, z, honk) {
     const mesh = buildGooseBreed('embden'); scene.add(mesh);
     const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.035, 6, 14), new THREE.MeshStandardMaterial({ color: r.hex }));
     collar.rotation.x = Math.PI / 2; collar.position.set(0, 0.2, 0); mesh.userData.neckPivot.add(collar);
-    const label = W.buildLabel(`🪿 ${r.name}`, r.hex); scene.add(label);
+    const label = W.buildLabel(r.name, r.hex, { icon: 'goose' }); scene.add(label);
     // it waddles in from the edge of your view
     // it waddles in where you can see it: ahead of the camera, off to one side
     const f = new THREE.Vector3(); camera.getWorldDirection(f); f.y = 0; f.normalize();
@@ -4742,8 +4611,8 @@ function puppetGo(r, x, z, honk) {
   p.target = { x, z }; p.idle = 0;
   if (honk) {
     const onGreen = ['green', 'fringe'].includes(G.course.surf(G.ball.x, G.ball.z));
-    if (busy() || onGreen) feed(`<span style="color:${r.hex}">🪿</span> HONK`);
-    else { sfx.react?.('honk'); G.shake = Math.max(G.shake, 0.05); feed(`<span style="color:${r.hex}">🪿</span> <b>${esc(r.name)}</b>: HONK`); }
+    if (busy() || onGreen) feed(ico(`<span style="color:${r.hex}">🪿</span> HONK`));
+    else { sfx.react?.('honk'); G.shake = Math.max(G.shake, 0.05); feed(ico(`<span style="color:${r.hex}">🪿</span> <b>${esc(r.name)}</b>: HONK`)); }
     const now = performance.now();
     if (now - (p.ackAt ?? 0) > 6000) { p.ackAt = now; reportSabotage(r.id, 'honked'); }
   }
@@ -4763,13 +4632,13 @@ function updatePuppets(dt) {
     const u = p.mesh.userData, wob = speed ? Math.sin(p.phase * 12) : 0;
     u.legL.rotation.x = wob * 0.6; u.legR.rotation.x = -wob * 0.6; u.body.rotation.z = wob * 0.12;
     if (p.faceplant !== undefined) { p.faceplant = Math.max(0, p.faceplant - dt); p.mesh.rotation.x = 1.2 * (1 - p.faceplant / 0.25); }
-    scaleLabel(p.label, p.mesh.position, 1.7, 0.04);
+    pinTag(p.label, p.mesh.position, 1.5);
     if (p.idle > 20 || !G.room || G.mode === 'holed' || G.mode === 'between') dropPuppet(id);
   }
 }
 function dropPuppet(id) {
   const p = puppets.get(id); if (!p) return;
-  scene.remove(p.mesh, p.label); p.label.material.map?.dispose(); p.label.material.dispose();
+  scene.remove(p.mesh, p.label);
   puppets.delete(id);
 }
 // ---- gimme
@@ -4777,7 +4646,7 @@ function offerGimme(r) {
   if (!G.bossOpen) return;   // (council round 9) no gimmes through a sealed cup
   G.gimmeFrom = r.id;
   const el = $('gimme');
-  el.innerHTML = `🤝 <b>${esc(r.name)}</b>: gimme? <button id="gimmeYes">Take it ${W3('', '(G)', 'Ⓧ')}</button>`;
+  el.innerHTML = ico(`🤝 <b>${esc(r.name)}</b>: gimme? <button id="gimmeYes">Take it ${W3('', '(G)', 'Ⓧ')}</button>`);
   el.classList.remove('hidden');
   const strokes = G.strokes;
   const take = () => { if (G.mode === 'address' && G.strokes === strokes) acceptGimme(); el.classList.add('hidden'); };
@@ -4860,7 +4729,7 @@ function toggleOverview(on = !G.overview) {
   G.overview = on;
   if (on) setScope(false);
   document.body.classList.toggle('overview', on);
-  $('ovLbl').textContent = on ? W3('🛰 Overview · tap 🛰 to return', '🛰 Overview · O to return', '🛰 Overview · Ⓨ to return') : '';
+  put('ovLbl', on ? W3('🛰 Overview · tap 🛰 to return', '🛰 Overview · O to return', '🛰 Overview · Ⓨ to return') : '');
   sfx.tick();
 }
 function overviewTarget() {
@@ -4976,9 +4845,9 @@ function updatePreview() {
   aimRing.position.set(c.x, y, c.z);
   const dd = Math.hypot(c.x - base.x, c.z - base.z);
   aimRing.scale.setScalar(0.8 + dd * 0.04);
-  aimLabel.userData.draw(`100% · ${dd.toFixed(0)} m`, coarse && dd < 40 ? '' : unitText(dd), '#ffe08a');
+  aimLabel.write(`Full: ${dd.toFixed(0)} m`, coarse && dd < 40 ? '' : unitText(dd));
   aimLabel.visible = !G.scoped;
-  scaleLabel(aimLabel, aimRing.position, 1.2 + dd * 0.05, 0.055);
+  pinTag(aimLabel, aimRing.position, 0.4);
 }
 
 // ============================================================ carry indicator ("Carry, in Geese")
@@ -5063,32 +4932,11 @@ function updateCarryIndicator(dt) {
   carryBeam.visible = dd > 25;
   carryRing.material.opacity = carry.calledT > 0 ? 0.95 : frozen ? (G.shot ? 0.35 : 0.6) : 0.9;
   const big = carry.calledT > 0 ? 'CALLED IT!' : `${Math.round(dd)} m${p > 1 ? ' · OVERCOOKED' : ''}`;
-  carryLabel.userData.draw(big, coarse && dd < 40 ? '' : unitText(dd), col, carry.calledT > 0);
-  carryLabel.material.opacity = carry.calledT > 0 ? 1 : frozen ? 0.6 : 1;
-  scaleLabel(carryLabel, carryRing.position, 1.2 + dd * 0.05, 0.065);
+  carryLabel.write(big, '', col);
+  pinTag(carryLabel, carryRing.position, 0.4);
 }
-// screen rectangle of a label sprite, in NDC units
-function labelRect(sp) {
-  const v = sp.position.clone().project(camera);
-  const d = Math.max(0.1, camera.position.distanceTo(sp.position)), k = d * Math.tan(camera.fov * Math.PI / 360);
-  return { x: v.x, y: v.y, hw: sp.scale.x / 2 / (k * camera.aspect), hh: sp.scale.y / 2 / k, k, front: v.z < 1 };
-}
-// when the pin tag and the carry label would overlap on screen (a narrow phone,
-// aiming at the flag), lift the pin tag clear above the carry label
-function unstackLabels(low, high) {
-  const a = labelRect(low), b = labelRect(high);
-  if (!a.front || !b.front) return;
-  const gap = 0.012;
-  if (Math.abs(a.x - b.x) > a.hw + b.hw + gap) return;
-  const need = (a.y + a.hh + gap) - (b.y - b.hh);
-  if (need > 0) high.position.y += need * b.k;
-}
-function scaleLabel(sprite, pos, lift, minScreen) {
-  const d = camera.position.distanceTo(pos);
-  const s = Math.max(0.5, d * minScreen * (G.scoped ? 0.2 : 1));
-  sprite.scale.set(s * (sprite.userData.aspect ?? 4), s, 1);
-  sprite.position.set(pos.x, pos.y + lift + s * 0.6, pos.z);
-}
+// hang a world label over a point (labels.js decides where on screen it fits)
+function pinTag(label, pos, lift) { label.position.set(pos.x, pos.y + lift, pos.z); }
 
 // ============================================================ scope
 function setScope(on) {
@@ -5223,14 +5071,14 @@ const HELP_ROWS = {
 // every on-screen instruction speaks the input you're using; touch devices
 // never carry keyboard strings in the page (round 8, S10)
 function applyInputCopy() {
-  $('bulletLbl').textContent = bulletLbl();
+  put('bulletLbl', bulletLbl());
   const acc = $('acc').querySelector('span'); if (acc) acc.textContent = INPUT === 'mouse' ? 'Tap Space in the green' : '';
   $('breathTxt').innerHTML = W3('', 'HOLD <b>SHIFT</b> TO STEADY', 'HOLD <b>RT</b> TO STEADY');
   $('breath').style.display = INPUT === 'touch' ? 'none' : '';
-  $('helpRows').innerHTML = HELP_ROWS[INPUT].map(([a, b]) => `<tr><td><b>${a}</b></td><td>${b}</td></tr>`).join('');
+  put('helpRows', HELP_ROWS[INPUT].map(([a, b]) => `<tr><td><b>${a}</b></td><td>${b}</td></tr>`).join(''));
   if (G.mode === 'flyover') $('flySkip').textContent = W3('Tap to skip', 'Click to skip', 'Ⓐ to skip');
   $('ovBtn').querySelector('.k').textContent = W3('', 'O', 'Ⓨ');
-  if (G.overview) $('ovLbl').textContent = W3('🛰 Overview · tap 🛰 to return', '🛰 Overview · O to return', '🛰 Overview · Ⓨ to return');
+  if (G.overview) put('ovLbl', W3('🛰 Overview · tap 🛰 to return', '🛰 Overview · O to return', '🛰 Overview · Ⓨ to return'));
 }
 applyInputCopy(); applyTV();
 addEventListener('pointerdown', e => setInput(e.pointerType === 'touch' ? 'touch' : 'mouse'), true);
@@ -5406,8 +5254,8 @@ function keyAim(dt) {
     }
   }
 }
-function toggleMute() { setMuted(!isMuted()); $('muteBtn').textContent = isMuted() ? '🔇' : '🔊'; }
-function toggleVoice() { setVoiceEnabled(!voiceEnabled()); $('voiceBtn').style.opacity = voiceEnabled() ? 1 : 0.4; hud.toast(voiceEnabled() ? 'Commentator voice on' : 'Commentator voice off (captions stay)'); }
+function toggleMute() { setMuted(!isMuted()); $('muteBtn').innerHTML = icon(isMuted() ? 'muted' : 'sound'); }
+function toggleVoice() { setVoiceEnabled(!voiceEnabled()); $('voiceBtn').innerHTML = icon(voiceEnabled() ? 'mic' : 'micoff'); hud.toast(voiceEnabled() ? 'Commentator voice on' : 'Commentator voice off (captions stay)'); }
 $('muteBtn').addEventListener('click', toggleMute);
 $('voiceBtn').addEventListener('click', toggleVoice);
 function openHelp() { if (document.pointerLockElement) document.exitPointerLock(); $('help').classList.remove('hidden'); }
@@ -5614,7 +5462,7 @@ $('name').value = store.get('ghg_name') || store.get('golf_name') || '';
 // ---- ball picker (title card): exactly four lit; a fifth tap unlights the oldest pick
 function renderBallPick() {
   const ids = pickedBalls();
-  $('ballPick').innerHTML = SIGNATURE.map(b => `<button type="button" class="bp${ids.includes(b.trait) ? ' on' : ''}" data-id="${b.trait}" title="${esc(b.blurb)}"><i>👀</i><b>${esc(b.name)}</b><small>${esc(b.blurb)}</small></button>`).join('');
+  $('ballPick').innerHTML = SIGNATURE.map(b => `<button type="button" class="bp${ids.includes(b.trait) ? ' on' : ''}" data-id="${b.trait}" title="${esc(b.blurb)}">${ballIcon(b)}<b>${esc(b.name)}</b><small>${esc(b.blurb)}</small></button>`).join('');
 }
 $('ballPick').addEventListener('click', e => {
   const btn = e.target.closest('.bp'); if (!btn) return;
@@ -5632,12 +5480,12 @@ function renderBallChoose() {
   const show = G.mode === 'address' && G.strokes === 0 && G.bag.filter(b => b.alive).length > 1 && !swing.active && G.ballPickedHole !== G.holeIdx;
   $('ballChoose').classList.toggle('hidden', !show);
   if (!show) return;
-  const html = G.bag.map((b, i) => `<button class="bc${i === G.ballIdx ? ' active' : ''}${b.alive ? '' : ' dead'}" data-i="${i}" ${b.alive ? '' : 'disabled'}><i>${b.alive ? '👀' : '✝'}</i>${esc(b.name.split(' ').at(-1))}</button>`).join('');
+  const html = G.bag.map((b, i) => `<button class="bc${i === G.ballIdx ? ' active' : ''}${b.alive ? '' : ' dead'}" data-i="${i}" title="${esc(b.name)}: ${esc(b.trait.desc)}" aria-label="${esc(b.name)}" ${b.alive ? '' : 'disabled'}>${ballIcon(b)}<span>${esc(b.name.split(' ').at(-1))}</span></button>`).join('');
   if ($('ballChoose').dataset.html !== html) { $('ballChoose').innerHTML = html; $('ballChoose').dataset.html = html; }
 }
 $('ballChoose').addEventListener('click', e => {
   const b = e.target.closest('.bc'); if (!b || b.disabled || G.strokes !== 0) return;
-  G.ballIdx = +b.dataset.i; renderBag(); G.previewDirty = true;
+  G.ballIdx = +b.dataset.i; G.previewDirty = true;
   // (owner playtest) chosen: fold the picker away so the ball underneath shows
   clearTimeout(renderBallChoose.t); renderBallChoose.t = setTimeout(() => { G.ballPickedHole = G.holeIdx; renderBallChoose(); }, 700);
   G.ballTagFull = true; G.ballTagT = 3; sfx.newBall?.();
@@ -5663,7 +5511,7 @@ let titleRoom = null;   // { code } to join, { create: true }, or null for solo
 function showStep(step) {
   for (const el of document.querySelectorAll('#title .tstep')) el.classList.toggle('hidden', el.dataset.step !== step);
   G.titleStep = step;
-  if (step === 'pick') $('play').textContent = titleRoom ? (titleRoom.create ? 'Create the room ⛳' : `Join room ${titleRoom.code} ⛳`) : 'Tee off ⛳';
+  if (step === 'pick') put('play', titleRoom ? (titleRoom.create ? 'Create the room ⛳' : `Join room ${titleRoom.code} ⛳`) : 'Tee off ⛳');
   if (step !== 'lobby') roomErr('');
 }
 $('soloBtn').addEventListener('click', () => { unlockAudio(); if (G.room) leaveRoom(); titleRoom = null; showStep('pick'); });
@@ -5712,7 +5560,7 @@ async function endRound() {
     const fmt = d => d === 0 ? 'E' : d > 0 ? '+' + d : String(d);
     const cell = (v, par) => `<td class="${v < par ? 'under' : v > par ? 'over' : ''}">${v ?? '–'}</td>`;
     const line = G.stats.moment ? `<div class="sub">⭐ ${esc(G.stats.moment.text)}</div>` : '';
-    $('endBody').innerHTML = `
+    $('endBody').innerHTML = ico(`
     <div class="big">${total} <small style="font-size:24px">${fmt(diff)}</small></div>
     <div class="sub"><b>${esc(beat)}</b></div>
     <table class="sc wide">
@@ -5723,8 +5571,8 @@ async function endRound() {
     </table>
     ${line}
     <button class="go" id="again">Play again ⛳</button>
-    <button class="alt" id="share">Copy result</button> <span id="shareMsg"></span>`;
-  } else $('endBody').innerHTML = `
+    <button class="alt" id="share">Copy result</button> <span id="shareMsg"></span>`);
+  } else $('endBody').innerHTML = ico(`
     <h2>${diff < 0 ? 'Under par!' : diff === 0 ? 'Level par' : 'Round complete'}</h2>
     <div class="big">${total}</div>
     <div class="sub">${diff === 0 ? 'E' : diff > 0 ? '+' + diff : diff} · ${esc(beat)}${ghostNote}</div>
@@ -5736,7 +5584,7 @@ async function endRound() {
     ${st.junk.length ? `<div class="sub">Fished out: ${st.junk.map(esc).join(', ')}</div>` : ''}
     <div class="boards"><div><h4>Today</h4><ol id="bToday"><li>loading…</li></ol></div><div><h4>All-time</h4><ol id="bAll"><li>loading…</li></ol></div></div>
     <button class="go" id="again">${G.room ? 'Back to the room 👥' : 'Play again ⛳'}</button>
-    <button class="alt" id="share">Copy result</button> <span id="shareMsg"></span>`;
+    <button class="alt" id="share">Copy result</button> <span id="shareMsg"></span>`);
   $('end').classList.remove('hidden');
   $('again').addEventListener('click', () => {
     $('end').classList.add('hidden');
@@ -5919,18 +5767,15 @@ function frame() {
     updateCarryIndicator(dt);
     updateScope(dt);
     updatePreview();
-    updateParticles(dt);
+    particles.update(dt);
     W.waveFlag(G.flag, G.time, G.wind);
     G.flag.userData.beacon.material.opacity = G.scoped ? 0.05 : 0.18;
     const pinPos = new THREE.Vector3(G.cup.x, G.course.h(G.cup.x, G.cup.z) + 2.6, G.cup.z);
     const pd = camera.position.distanceTo(pinPos);
     pinLabel.visible = G.mode !== 'title' && pd > 35 && !G.scoped;
     if (pinLabel.visible) {
-      const t = `⛳ ${dist2(G.ball, G.cup).toFixed(0)} m`;
-      if (pinLabel.userData.text !== t) { pinLabel.userData.text = t; const nl = W.buildLabel(t, '#fff', 'rgba(220,40,60,0.8)'); pinLabel.material.map.dispose(); pinLabel.material.dispose(); pinLabel.material = nl.material; }
-      scaleLabel(pinLabel, pinPos, 0.6, 0.04);
-      pinLabel.position.y += pinLabel.scale.y * 1.6;   // sit above the goose label when they line up
-      if (aimLabel.visible) unstackLabels(aimLabel, pinLabel);
+      pinLabel.write(`${dist2(G.ball, G.cup).toFixed(0)} m`);
+      pinTag(pinLabel, pinPos, 0.3);
     }
     const onGreen = ['green', 'fringe'].includes(G.course.surf(G.ball.x, G.ball.z)) && (G.mode === 'address');
     G.slope.visible = onGreen;
@@ -5943,7 +5788,7 @@ function frame() {
     const gHalo = ghostMesh.children[0], gdist = camera.position.distanceTo(ghostMesh.position);
     if (gHalo) { gHalo.material.opacity = clamp(0.3 + gdist / 60, 0.3, 0.7); gHalo.scale.setScalar(R * 4.5 * Math.max(1, gdist * 0.05)); }
     ghostTag.visible = ghostMesh.visible && G.ghostSource === 'oldtom' && gdist > 5 && ['address', 'flight', 'walk', 'linger'].includes(G.mode);
-    if (ghostTag.visible) { const k = Math.max(0.6, gdist * 0.06); ghostTag.position.set(ghostMesh.position.x, ghostMesh.position.y + 0.35 + k * 0.35, ghostMesh.position.z); ghostTag.scale.set(k * 1.6, k * 0.4, 1); }
+    if (ghostTag.visible) pinTag(ghostTag, ghostMesh.position, 0.25);
     const bd = camera.position.distanceTo(ballMesh.position);
     ballGlow.position.copy(ballMesh.position);
     ballGlow.scale.setScalar(Math.max(0.4, bd * 0.03));
@@ -5959,6 +5804,7 @@ function frame() {
     }
     if (G.holeDef.spotlight === 'scare' && !G.scareDone && commentator.hysteria > 33) commentator.hysteria = 33;   // the graveyard hush
   }
+  if (G.course) layoutLabels(scene, camera, { ball: ballMesh.visible ? { pos: ballMesh.position, r: R * 1.4 } : null, awakeMs: Date.now() - lastInputAt });
   gfx.render(G.time * (0.6 + Math.min(1.5, Math.hypot(G.wind?.x ?? 0, G.wind?.z ?? 0) / 5)), ballMesh);
 }
 
@@ -5990,8 +5836,8 @@ function rivalFor(m) {
   }
   r.name = m.name; r.online = m.online; r.color = m.color; r.look = m.look ?? null;
   if (r.labelName !== m.name) {
-    if (r.label) { scene.remove(r.label); r.label.material.map?.dispose(); r.label.material.dispose(); }
-    r.label = W.buildLabel(m.name, r.hex); r.label.visible = false; scene.add(r.label); r.labelName = m.name;
+    if (r.label) scene.remove(r.label);
+    r.label = W.buildLabel(m.name, r.hex, { when: 'aim' }); r.label.visible = false; scene.add(r.label); r.labelName = m.name;
   }
   return r;
 }
@@ -5999,7 +5845,7 @@ function dropRival(id) {
   const r = rivals.get(id); if (!r) return;
   if (r.avatar) scene.remove(r.avatar);
   scene.remove(r.mesh, r.trail); r.trail.geometry.dispose(); r.trail.material.dispose();
-  if (r.label) { scene.remove(r.label); r.label.material.map?.dispose(); r.label.material.dispose(); }
+  if (r.label) scene.remove(r.label);
   rivals.delete(id);
 }
 function resetRivalsForRound() {
@@ -6091,10 +5937,10 @@ function updateRivals(dt) {
     r.mesh.position.set(x, y, z);
     const halo = r.mesh.children[0];
     if (halo) halo.material.opacity = clamp((camera.position.distanceTo(r.mesh.position) - 3) / 10, 0.05, 0.35);
-    if (r.label) { scaleLabel(r.label, r.mesh.position, 0.4, 0.035); r.label.visible = camera.position.distanceTo(r.mesh.position) > 6; }
+    if (r.label) { pinTag(r.label, r.mesh.position, 0.25); r.label.visible = camera.position.distanceTo(r.mesh.position) > 6; }
     if (r.bubble) {
       if (performance.now() > r.bubbleUntil) { scene.remove(r.bubble); r.bubble = null; }
-      else scaleLabel(r.bubble, r.mesh.position, 1.2, 0.045);
+      else pinTag(r.bubble, r.mesh.position, 0.6);
     }
   }
 }
@@ -6148,14 +5994,14 @@ function renderRoomFinal() {
   const el = $('roomFinal'); if (!el || !G.room) return;
   renderAwards();
   const rows = standings();
-  el.innerHTML = rows.map(x => `<li class="${x.me ? 'me' : ''}${x.online ? '' : ' off'}">${whoHTML(x.color, x.char)}${x.tie ? 'T' : ''}${x.pos}. ${esc(x.name)}${x.idle ? ' 💤' : x.online ? '' : ' 📴'}<b>${fmtPar(x.toPar)}</b><small>${x.done ? `${x.total} strokes` : thruTxt(x)}</small></li>`).join('');
+  el.innerHTML = rows.map(x => `<li class="${x.me ? 'me' : ''}${x.online ? '' : ' off'}">${whoHTML(x.color, x.char)}${x.tie ? 'T' : ''}${x.pos}. ${esc(x.name)}${x.idle ? ico(' 💤') : x.online ? '' : ico(' 📴')}<b>${fmtPar(x.toPar)}</b><small>${x.done ? `${x.total} strokes` : thruTxt(x)}</small></li>`).join('');
   const waiting = rows.filter(x => !x.done && x.online).length, out = rows.filter(x => !x.done).length;
   const me = rows.find(x => x.me);
   // a place is only ever read off this same list, among the finished cards
-  $('roomFinalNote').textContent = rows.length === 1 ? 'Nobody else finished this round.'
+  put('roomFinalNote', rows.length === 1 ? 'Nobody else finished this round.'
     : waiting ? `Waiting on ${waiting} player${waiting === 1 ? '' : 's'}…`
     : me.pos === 1 ? (me.tie ? 'A shared victory. Insufferable, all of you.' : out ? 'Top of the finished cards! 🏆' : 'You won the room! 🏆')
-    : `${ordinal(me.pos)} place. There's always next round.`;
+    : `${ordinal(me.pos)} place. There's always next round.`);
 }
 
 // ---- sending
@@ -6173,7 +6019,7 @@ function renderAwards() {
   const go = best('goosed', 1); if (go) lines.push(`🪿 <b>Most goosed</b> ${go.names.map(esc).join(', ')} · ×${go.v}`);
   const pe = best('peeled', 1); if (pe) lines.push(`🥔 <b>Potato peeler</b> ${pe.names.map(esc).join(', ')} · ×${pe.v}`);
   const bo = people.filter(p => (p.aw?.bonk ?? 0) > 0).map(p => p.name); if (bo.length) lines.push(`👑 <b>Bonked the Boss</b> ${bo.map(esc).join(', ')}`);
-  el.innerHTML = lines.length ? `<h4 style="margin-top:10px">Awards</h4>${lines.map(l => `<div class="award">${l}</div>`).join('')}` : '';
+  el.innerHTML = lines.length ? `<h4 style="margin-top:10px">Awards</h4>${ico(lines.map(l => `<div class="award">${l}</div>`).join(''))}` : '';
 }
 function roomProgress(extra = {}) {
   if (!G.room?.inRound || !sameRound()) return null;
@@ -6279,7 +6125,7 @@ function renderLobby() {
   $('roomCodeShow').textContent = G.room.code;
   $('roomMembers').innerHTML = (G.room.members ?? []).map(m => {
     const look = m.id === G.room.me ? myLook() : m.look ?? {}, golfer = GOLFERS.find(g => g.id === look.char);
-    return `<li class="${m.online ? '' : 'off'}">${whoHTML(m.color, look.char)}<span class="who"><b>${esc(m.name)}${m.id === G.room.me ? ' (you)' : ''}${m.host ? ' 👑' : ''}${m.online ? '' : ' · away'}</b>`
+    return `<li class="${m.online ? '' : 'off'}">${whoHTML(m.color, look.char)}<span class="who"><b>${esc(m.name)}${m.id === G.room.me ? ' (you)' : ''}${m.host ? ico(' 👑') : ''}${m.online ? '' : ' · away'}</b>`
       + `<small>${golfer ? esc(golfer.name) : ''}${look.balls?.length ? ` · ${look.balls.map(esc).join(', ')}` : ''}</small></span></li>`;
   }).join('');
   const host = G.room.hostId === G.room.me;
@@ -6287,7 +6133,7 @@ function renderLobby() {
   const btn = $('roomStart');
   btn.classList.toggle('hidden', !host && !joinable);
   btn.disabled = false;
-  btn.textContent = joinable && !host ? `Join round ${G.room.round} in progress ⛳` : G.room.started ? `Start round ${G.room.round + 1} for everyone ⛳` : 'Start the round for everyone ⛳';
+  put('roomStart', joinable && !host ? `Join round ${G.room.round} in progress ⛳` : G.room.started ? `Start round ${G.room.round + 1} for everyone ⛳` : 'Start the round for everyone ⛳');
   $('roomWait').classList.toggle('hidden', host || joinable);
   const hostName = (G.room.members ?? []).find(m => m.host)?.name ?? 'the host';
   $('roomWait').textContent = !G.room.started ? `Waiting for ${hostName} to start…`
@@ -6385,7 +6231,7 @@ $('roomLeave').addEventListener('click', () => { leaveRoom(); $('roomCode').valu
 
 // ============================================================ automation hook (QA + fun council)
 window.golf = {
-  gfx,
+  gfx, burst,
   state() {
     const gp = G.ghost ? ghostMesh.position : null;
     return {
@@ -6458,7 +6304,7 @@ window.golf = {
   },
   pvp: () => ({ shotKind: G.shot?.kind, shotT: G.shot ? +(G.shot.t / FPS).toFixed(2) : null, shotN: G.shot?.sim.n, fan: G.shot?.fan,  fans: [...fans.entries()].map(([id, f]) => ({ id, arrived: f.arrived })), puppets: [...puppets.values()].map(p => ({ hunt: !!p.hunt })), knockQ: !!G.knockQ, teethHole: !!G.teethHole }),
   jumpTo(i) { for (let k = 0; k < i; k++) G.holeScores[k] = HOLES[k].par; loadHole(i); },
-  useBall(i) { if (G.bag?.[i]?.alive) { G.ballIdx = i; renderBag(); } return G.bag?.[G.ballIdx]?.name; },
+  useBall(i) { if (G.bag?.[i]?.alive) G.ballIdx = i; return G.bag?.[G.ballIdx]?.name; },
   newRoundSeed() { roundsStarted = Math.max(1, roundsStarted); setRoundSeed(); return roundSeed; },
   scareNow() { G.scareDone = false; holeOut({ start: { ...G.ball }, wasBullet: false }); }, tug: () => ({ ...tug, last: undefined }),
   skip() {
@@ -6498,7 +6344,7 @@ G.stats = { gooseThefts: 0, gooseHits: 0, ghostHits: 0, ballsLost: 0, ballsSaved
 G.bag = newBag(); G.ghostSource = 'oldtom';
 loadHole(0);
 G.mode = 'title';
-renderClubs(); renderBag();
+renderClubs();
 connectLive();
 // Build the first picture's shaders side by side before drawing it: the title card already works meanwhile.
 Promise.race([gfx.warmFirst(), new Promise(ok => setTimeout(ok, 6000))]).then(() => { G.tLast = performance.now() / 1000; requestAnimationFrame(frame); });
