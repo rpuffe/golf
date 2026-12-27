@@ -57,20 +57,20 @@ const eyes = mirror(s => ell([s * 0.046, 1.617, 0.112], [0.0185, 0.0205, 0.013])
 const mouth = [ell([0, 1.513, 0.112], [0.042, 0.036, 0.024]).on('mouth')];
 
 const everything = field([face, sleeve(1), sleeve(-1), legs, vest, socks, shoes, bonnet, collar].flat(9).filter(p => p.op === 'add'));
-const cut = list => (lod, bones) => join(list.map(q => q.stick ? pipe(q.stick.map(([y]) => add(CLUB, [0, y, 0])), q.stick.map(r => r[1]), lod ? 5 : 8, { bones, bone: 'club', color: () => q.color }) : mesh(q.shapes, { cell: q.cell * (lod ? 2 : 1), bones, occluders: q.ao === false ? null : everything, soft: q.soft ?? 0.045, color: () => q.color ?? [1, 1, 1] })));
+const cut = list => ({ lod, bones }) => join(list.map(q => q.stick ? pipe(q.stick.map(([y]) => add(CLUB, [0, y, 0])), q.stick.map(r => r[1]), lod ? 5 : 8, { bones, bone: 'club', color: () => q.color }) : mesh(q.shapes, { cell: q.cell * (lod ? 2 : 1), bones, occluders: q.ao === false ? null : everything, soft: q.soft ?? 0.045, color: () => q.color ?? [1, 1, 1] })));
 export default {
   bones: {
     hips: [0, 0.88, 0], torso: [0, 0.88, 0], head: [0, 1.435, 0.01], jaw: [0, 1.525, 0.01], mouth: [0, 1.513, 0.112], cap: [0, 1.69, 0],
     ...Object.fromEntries([1, -1].flatMap(s => [['up' + n(s), side(S, s)], ['fo' + n(s), side(E, s)], ['hand' + n(s), side(W, s)], ['tash' + n(s), [s * 0.005, 1.547, 0.16]], ['brow' + n(s), [s * 0.05, 1.66, 0.13]], ['eye' + n(s), [s * 0.046, 1.617, 0.112]]])), club: CLUB,
   },
   parts: [
-    { name: 'cloth', mat: 'cloth', build: cut([
+    { name: 'cloth', mat: 'cloth', geo: cut([
       { shapes: face, cell: 0.0165, color: skin }, { shapes: hand(1), cell: 0.0155, color: skin }, { shapes: hand(-1), cell: 0.0155, color: skin }, { shapes: [sleeve(1), sleeve(-1)], cell: 0.027, color: shirt }, { shapes: collar, cell: 0.0145, color: shirt },
       { shapes: tie, cell: 0.0105, color: dark }, { shapes: [ell([0, 0.875, 0.01], [0.176, 0.11, 0.156]).on('hips'), legs], cell: 0.035, color: knick }, { shapes: shoes, cell: 0.022, color: shoe }, { shapes: bonnet, cell: 0.023, color: tam }, { shapes: pompom, cell: 0.0145, color: skin },
       { stick: [[-0.2, 0.0095], [-0.5, 0.0085], [-CLUB_LEN + 0.03, 0.0085]], color: steel }, { stick: Array.from({ length: 15 }, (_, i) => [-0.002 - i * 0.0148, i ? (i % 2 ? 0.0195 : 0.0165) * (1 - i * 0.012) : 0.003]), color: dark }, { shapes: club, cell: 0.012, color: steel, ao: false },
     ]) },
-    { name: 'argyle', mat: 'argyle', build: cut([{ shapes: vest, cell: 0.027 }, { shapes: socks, cell: 0.0205 }]) },
-    { name: 'hair', mat: 'hair', build: cut([{ shapes: tash(1), cell: 0.0125 }, { shapes: tash(-1), cell: 0.0125 }, { shapes: brow(1), cell: 0.0115 }, { shapes: brow(-1), cell: 0.0115 }, { shapes: [whiskers, nape], cell: 0.0185 }]) },
-    { name: 'dark', mat: 'dark', build: cut([{ shapes: eyes, cell: 0.0085, ao: false }, { shapes: mouth, cell: 0.0125, ao: false }]) },
+    { name: 'argyle', mat: 'argyle', geo: cut([{ shapes: vest, cell: 0.027 }, { shapes: socks, cell: 0.0205 }]) },
+    { name: 'hair', mat: 'hair', geo: cut([{ shapes: tash(1), cell: 0.0125 }, { shapes: tash(-1), cell: 0.0125 }, { shapes: brow(1), cell: 0.0115 }, { shapes: brow(-1), cell: 0.0115 }, { shapes: [whiskers, nape], cell: 0.0185 }]) },
+    { name: 'dark', mat: 'dark', geo: cut([{ shapes: eyes, cell: 0.0085, ao: false }, { shapes: mouth, cell: 0.0125, ao: false }]) },
   ],
 };

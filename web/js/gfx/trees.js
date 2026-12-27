@@ -151,3 +151,12 @@ export function buildTrees(trees, scenery, tier) {
   };
   return G;
 }
+
+// One uprooted pine, 3 m of trunk below its branches, for the Sasquack to swing.
+export function buildPine() {
+  const g = new THREE.Group(), leaf = new THREE.InstancedMesh(canopy(true, 1, LODS[0]), leafMaterial(true), 1), stem = new THREE.InstancedMesh(trunk(0), barkMaterial(), 1);
+  leaf.setMatrixAt(0, new THREE.Matrix4().makeScale(1.2, 1.15, 1.2)); leaf.setColorAt(0, new THREE.Color().setHSL(0.33, 0.5, 0.28));
+  stem.setMatrixAt(0, new THREE.Matrix4().makeScale(0.5, 4.6, 0.5).setPosition(0, -2.7, 0));
+  for (const m of [leaf, stem]) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; g.add(m); }
+  return g;
+}

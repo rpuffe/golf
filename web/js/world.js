@@ -104,43 +104,6 @@ export function buildTombstone(lines, big = false) {
   return g;
 }
 
-// --------------------------------------------------------------- goose
-export function buildGoose() {
-  const g = new THREE.Group();
-  const white = new THREE.MeshStandardMaterial({ color: 0xf6f4ee, roughness: 0.85, emissive: 0x3a3833 });
-  const grey = new THREE.MeshStandardMaterial({ color: 0xc9c7c0, roughness: 0.85 });
-  const orange = new THREE.MeshStandardMaterial({ color: 0xff8a1e, roughness: 0.6 });
-  const black = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), white);
-  body.scale.set(1, 0.78, 1.45); body.position.y = 0.5; body.castShadow = true;
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 8), white);
-  tail.rotation.x = -Math.PI / 2 - 0.5; tail.position.set(0, 0.6, -0.48);
-  const wingL = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), grey); wingL.scale.set(0.35, 0.7, 1.4); wingL.position.set(0.27, 0.55, -0.05);
-  const wingR = wingL.clone(); wingR.position.x = -0.27;
-  const neckPivot = new THREE.Group(); neckPivot.position.set(0, 0.62, 0.35);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.1, 0.55, 8), white); neck.position.y = 0.26; neck.castShadow = true;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), white); head.position.set(0, 0.56, 0.05); head.scale.set(0.9, 0.9, 1.2);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 8), orange); beak.rotation.x = Math.PI / 2; beak.position.set(0, 0.54, 0.22);
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), black); eyeL.position.set(0.08, 0.6, 0.1);
-  const eyeR = eyeL.clone(); eyeR.position.x = -0.08;
-  neckPivot.add(neck, head, beak, eyeL, eyeR);
-  const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.3, 6), orange); legL.position.set(0.1, 0.15, 0.02);
-  const legR = legL.clone(); legR.position.x = -0.1;
-  const footGeo = new THREE.BoxGeometry(0.12, 0.02, 0.14);
-  const footL = new THREE.Mesh(footGeo, orange); footL.position.set(0.1, 0.01, 0.06);
-  const footR = footL.clone(); footR.position.x = -0.1;
-  g.add(body, tail, wingL, wingR, neckPivot, legL, legR, footL, footR);
-  // the stolen ball rides in the beak
-  const carry = new THREE.Group(); carry.position.set(0, 0.5, 0.36); neckPivot.add(carry);
-  // the "!" alert
-  const alert = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTexture([{ text: '!', font: 'bold 200px sans-serif' }], 128, 256, { bg: 'rgba(0,0,0,0)', fg: '#ff3b30' }), depthTest: false, transparent: true }));
-  alert.scale.set(0.5, 1, 1); alert.position.y = 1.7; alert.visible = false;
-  g.add(alert);
-  g.userData = { body, neckPivot, wingL, wingR, legL, legR, footL, footR, carry, alert };
-  g.scale.setScalar(1.15);
-  return g;
-}
-
 // A label sprite that stays readable at distance (scaled in the frame loop).
 export function buildLabel(text, color = '#ffffff', bg = 'rgba(30,20,50,0.72)') {
   const c = document.createElement('canvas'); c.width = 512; c.height = 128;

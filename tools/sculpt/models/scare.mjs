@@ -34,13 +34,13 @@ const bonnet = [ell([0.03, 0.345, -0.055], [0.262, 0.062, 0.245], 0, [0.12, 0, -
   ...Array.from({ length: 11 }, (_, i) => { const a = i / 11 * Math.PI * 2; return cap([0.05 + Math.cos(a) * 0.07, 0.43 - Math.cos(a) * 0.012, -0.065 + Math.sin(a) * 0.07], [0.03 + Math.cos(a) * 0.24, 0.378 - Math.cos(a) * 0.04, -0.055 + Math.sin(a) * 0.225 + 0.0], 0.004, 0.003, 0.034).cut(); }), ell([0.063, 0.445, -0.07], [0.036, 0.034, 0.036], 0.004)].map(p => p.on(S));
 
 const solids = field(skull);
-const cut = list => (lod, bones) => join(list.map(q => mesh(q.shapes, { cell: q.cell * (lod ? 2 : 1), bones, occluders: q.ao === false ? null : solids, soft: q.soft ?? 0.05, color: () => q.color ?? [1, 1, 1] })));
+const cut = list => ({ lod, bones }) => join(list.map(q => mesh(q.shapes, { cell: q.cell * (lod ? 2 : 1), bones, occluders: q.ao === false ? null : solids, soft: q.soft ?? 0.05, color: () => q.color ?? [1, 1, 1] })));
 export default {
   bones: { skull: [0, 0, 0], jaw: [0, -0.06, 0], ...Object.fromEntries([1, -1].flatMap(s => [['tash' + n(s), [s * 0.005, -0.085, 0.22]], ['brow' + n(s), [s * 0.02, 0.13, 0.2]]])) },
   parts: [
-    { name: 'skin', mat: 'skin', build: cut([{ shapes: skull, cell: 0.0155, color: skin, soft: 0.13 }, { shapes: bonnet, cell: 0.028, color: tam }]) },
-    { name: 'dark', mat: 'dark', build: cut([{ shapes: gape, cell: 0.018, color: hole, soft: 0.1 }]) },
-    { name: 'teeth', mat: 'teeth', build: cut([{ shapes: teeth, cell: 0.0092, color: tooth }]) },
-    { name: 'hair', mat: 'hair', build: cut([{ shapes: tash(1), cell: 0.0165 }, { shapes: tash(-1), cell: 0.0165 }, { shapes: brows(1), cell: 0.0155 }, { shapes: brows(-1), cell: 0.0155 }, { shapes: wild, cell: 0.021 }]) },
+    { name: 'skin', mat: 'skin', geo: cut([{ shapes: skull, cell: 0.0155, color: skin, soft: 0.13 }, { shapes: bonnet, cell: 0.028, color: tam }]) },
+    { name: 'dark', mat: 'dark', geo: cut([{ shapes: gape, cell: 0.018, color: hole, soft: 0.1 }]) },
+    { name: 'teeth', mat: 'teeth', geo: cut([{ shapes: teeth, cell: 0.0092, color: tooth }]) },
+    { name: 'hair', mat: 'hair', geo: cut([{ shapes: tash(1), cell: 0.0165 }, { shapes: tash(-1), cell: 0.0165 }, { shapes: brows(1), cell: 0.0155 }, { shapes: brows(-1), cell: 0.0155 }, { shapes: wild, cell: 0.021 }]) },
   ],
 };

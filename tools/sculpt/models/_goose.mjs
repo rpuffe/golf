@@ -65,7 +65,7 @@ export function goose(S) {
     ...Object.fromEntries(sides(s => { const n = s > 0 ? 'L' : 'R', z = W.at[1], y = W.at[0]; return [['wing' + n, [s * bw * 0.86, y, z]], ['mid' + n, [s * bw * 0.95, y - 0.02, z - 0.16]], ['tip' + n, [s * bw * 0.86, y - 0.06, z - 0.32]], ['shin' + n, [s * S.stance, 0.33, 0]], ['foot' + n, [s * S.stance, 0.02, 0]]]; }).flat()),
   };
 
-  const feathers = (l, names) => {
+  const feathers = ({ lod: l, bones: names }) => {
     const far = l > 0, ctx = { bones: names }, out = [], R = rng(S.seed ?? 7), jig = k => (R() - 0.5) * k;
     const row = (n, f) => { for (let i = 0; i < n; i++) f(n > 1 ? i / (n - 1) : 0, i); };
     for (const s of [1, -1]) {
@@ -110,7 +110,7 @@ export function goose(S) {
     ...(B.knob ? [ell(K(0, 0.03, bz + 0.03), [0.026, 0.024 * B.knob, 0.03].map(v => v * hs), 0.025)] : []),
     ...(B.extra?.({ K, bz, hs }) ?? []),
   ];
-  const horn = (l, names) => {
+  const horn = ({ lod: l, bones: names }) => {
     const far = l > 0, ctx = { bones: names }, c = S.hornColor, dark = S.hornDark, out = [];
     const cell = (S.beakCell ?? 0.0112) * hs * (l ? 2 : 1), lo = K(-0.09, -0.1, 0), hi = K(0.09, 0.09, bz + 0.2);
     out.push(warpedMesh(beak, { cell, warp: p => [...p, 1], lo, hi, bones: names, weights: () => [['head', 1]], color: p => B.color?.(sub(p, S.head).map(v => v / hs)) ?? c, occluders: solid }));
@@ -121,15 +121,15 @@ export function goose(S) {
     }
     return join(out);
   };
-  const eyes = (l, names) => join(sides(s => ball(K(s * S.eye.at[0], S.eye.at[1], S.eye.at[2]), [1, 1, 1].map(v => v * S.eye.r * hs), l ? 6 : S.eye.n ?? 12, l ? 4 : (S.eye.n ?? 12) / 2 + 1, { bones: names, bone: 'head' })));
+  const eyes = ({ lod: l, bones: names }) => join(sides(s => ball(K(s * S.eye.at[0], S.eye.at[1], S.eye.at[2]), [1, 1, 1].map(v => v * S.eye.r * hs), l ? 6 : S.eye.n ?? 12, l ? 4 : (S.eye.n ?? 12) / 2 + 1, { bones: names, bone: 'head' })));
 
   return {
     bones,
     parts: [
-      { name: 'coat', mat: 'coat', build: (l, names) => warpedMesh(coat, { cell: (S.cell ?? 0.04) * (l ? 2.3 : 1), warp, lo: [-0.48, 0.05, -0.75], hi: [0.48, topY, 0.95], bones: names, weights: neckWeights, color: S.tint, occluders: solid }) },
-      { name: 'feathers', mat: 'feathers', build: feathers },
-      { name: 'horn', mat: 'horn', build: horn },
-      { name: 'eyes', mat: 'eyes', build: eyes },
+      { name: 'coat', mat: 'coat', geo: ({ lod: l, bones: names }) => warpedMesh(coat, { cell: (S.cell ?? 0.04) * (l ? 2.3 : 1), warp, lo: [-0.48, 0.05, -0.75], hi: [0.48, topY, 0.95], bones: names, weights: neckWeights, color: S.tint, occluders: solid }) },
+      { name: 'feathers', mat: 'feathers', geo: feathers },
+      { name: 'horn', mat: 'horn', geo: horn },
+      { name: 'eyes', mat: 'eyes', geo: eyes },
     ],
   };
 }

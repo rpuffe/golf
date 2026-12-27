@@ -7,12 +7,14 @@ import { buildCourse } from './course.js';
 import { simulate, launch, frameAt, prepColliders, puttPower, puttMetres, windmillAngle, auraGrowth, CLUBS, CLUB_ORDER, R, CUP_R, FPS } from './physics.js';
 import { extraColliders, placeTombs } from './trees.js';
 import { GOLFERS, buildGolfer, animateGolfer, golferAddress, buildGolferPortrait, GOLFER_IMPACT } from './golfers.js';
-import { buildGooseBreed, buildMonsterGoose, animateMonsterGoose, buildBossCrown, animateBossCrown, MONSTER_GRAB_PICK, MONSTER_THROW_RELEASE } from './geese.js';
+import { buildGooseBreed, buildBossCrown, animateBossCrown } from './geese.js';
+import { buildMonsterGoose, animateMonsterGoose, MONSTER_GRAB_PICK, MONSTER_THROW_RELEASE } from './sasquack.js';
 import { buildOldTom, animateOldTom, buildScareFace, animateScareFace, oldTomAddress, setOldTomOpacity, SWING_IMPACT } from './characters.js';
 import { HOLES, TOTAL_PAR, resolveHole } from './holes.js';
 import { planHole, planFrom } from './oldtom.js';
 import * as W from './world.js';
 import { createGfx } from './gfx/world.js';
+import { buildPine } from './gfx/trees.js';
 import * as AUDIO from './audio.js';
 import { sfx, unlockAudio as unlockAudioOnly, setMuted, isMuted, setWindAmbience, flightSound, gooseSong, GOOSE_SONG_SECS, swingTone } from './audio.js';
 const setAmbience = l => AUDIO.setAmbience?.(l);
@@ -1589,7 +1591,7 @@ function hatchEgg(at) {
   burst(at.x, at.y + 0.05, at.z, 10, 0xffe066, { speed: 1, up: 1.5, life: 1.2, grav: 1 });
   sfx.squeak?.(); setTimeout(() => sfx.squeak?.(), 180);
   if (adoptee) scene.remove(adoptee.mesh);
-  const mesh = W.buildGoose(); mesh.scale.setScalar(1.15 * 0.45); scene.add(mesh);
+  const mesh = buildGooseBreed('embden'); mesh.scale.setScalar(1.15 * 0.45); scene.add(mesh);   // at this size it is a gosling
   adoptee = { mesh, x: at.x, z: at.z, yaw: 0, phase: 0 };
   hud.toast("🐣 It thinks you're its parent.");
 }
@@ -4104,7 +4106,9 @@ function updateSasquack(dt) {
     sasq.position.set(stand.x, y, stand.z);
     { // it faces the hero camera
       const fy = Math.atan2(S.heroAt.x - stand.x, S.heroAt.z - stand.z);
-      sasq.rotation.y = t < SQ.roarEnd ? fy : Math.atan2(G.ball.x - stand.x, G.ball.z - stand.z) * 0.5 + fy * 0.5;
+      // ...then half way round to the ball, the short way (it used to turn its back)
+      const turn = Math.atan2(G.ball.x - stand.x, G.ball.z - stand.z) - fy;
+      sasq.rotation.y = t < SQ.roarEnd ? fy : fy + Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.5;
     }
     let state = { mode: 'idle' };
     if (t < SQ.land) state = { mode: 'idle' };
@@ -4118,10 +4122,7 @@ function updateSasquack(dt) {
     if (t >= SQ.roarEnd + 0.4 * MONSTER_GRAB_PICK) sasqOnce('grab', () => { ballMesh.visible = false; const b = W.buildBall(0xffffff); b.add(ballEyes.clone()); sasq.userData.carry.add(b); });
     if (t >= SQ.pine) sasqOnce('pine', () => {
       // a whole pine tree, from behind its back
-      const pine = new THREE.Group();
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 3, 7), new THREE.MeshStandardMaterial({ color: 0x5a3d26 })); trunk.position.y = -1.2;
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.2, 2.4, 8), new THREE.MeshStandardMaterial({ color: 0x2f5a2a, flatShading: true })); cone.position.y = 1.2;
-      pine.add(trunk, cone); pine.rotation.z = Math.PI;   // held by the top, roots-down swing end
+      const pine = buildPine(); pine.rotation.z = Math.PI;   // held by the top, roots-down swing end
       sasq.userData.handL.add(pine); S.pine = pine;
       sfx.tugPull?.(1); setTimeout(() => sfx.tick(), 200);
     });
@@ -4710,7 +4711,7 @@ function puppetGo(r, x, z, honk) {
   if (p?.hunt) return;   // a hunting goose takes no orders
   if (!p) {
     if (puppets.size >= 3) return;
-    const mesh = W.buildGoose(); scene.add(mesh);
+    const mesh = buildGooseBreed('embden'); scene.add(mesh);
     const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.035, 6, 14), new THREE.MeshStandardMaterial({ color: r.hex }));
     collar.rotation.x = Math.PI / 2; collar.position.set(0, 0.2, 0); mesh.userData.neckPivot.add(collar);
     const label = W.buildLabel(`🪿 ${r.name}`, r.hex); scene.add(label);
