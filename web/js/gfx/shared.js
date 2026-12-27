@@ -96,10 +96,9 @@ for (const lib of [THREE.UniformsLib.fog, ...Object.values(THREE.ShaderLib).map(
 export const SKY = `
 uniform vec3 uTop,uMid,uHor,uSun,uSunC; uniform float uCloud,uT,uNight; uniform sampler2D uN;
 vec3 skyCol(vec3 d){
-  float h=max(d.y,0.), s=max(dot(d,uSun),0.);
+  float h=max(d.y,0.), s=max(dot(d,uSun),0.), veil=1.;
   vec3 c=mix(uHor,uMid,smoothstep(0.,.22,h)); c=mix(c,uTop,smoothstep(.15,.8,h));
   c+=uSunC*(pow(s,6.)*.16+pow(s,40.)*.35)*(1.-uNight*.6);
-  c+=uSunC*smoothstep(.9992,.9996,s)*9.*(1.-uNight*.72);
   if(uNight>.5){ vec2 p=d.xz/(d.y+.35)*9.; float q=texture2D(uN,p*.11).a; c+=vec3(smoothstep(.93,.99,q))*1.1*smoothstep(.05,.3,d.y); }
   if(d.y>.005){
     vec2 p=d.xz/(d.y+.16)*.10+uT*.0006;
@@ -107,7 +106,7 @@ vec3 skyCol(vec3 d){
     vec2 o=uSun.xz*.02; float n2=texture2D(uN,p+o).r*.62+texture2D(uN,(p+o)*3.1).g*.26+.06;
     float k=smoothstep(uCloud-.04,uCloud+.05,n), lit=clamp(.55+(n-n2)*5.,0.,1.);
     vec3 cc=mix(mix(uMid,uTop,.35)*.95,uHor*1.05+uSunC*.35*(1.-uNight*.7),lit); cc+=uSunC*pow(s,8.)*.6*(1.-uNight*.6);
-    c=mix(c,cc,k*.95*smoothstep(.005,.12,d.y)*(1.-uNight*.45));
+    c=mix(c,cc,k*.95*smoothstep(.005,.12,d.y)*(1.-uNight*.45)); veil=1.-k*.7;
   }
-  return c;
+  return c+uSunC*smoothstep(.9992,.9996,s)*9.*veil*(1.-uNight*.72);     // thin cloud dims the sun, it doesn't slice it
 }`;
