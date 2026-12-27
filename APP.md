@@ -36,3 +36,5 @@ plus a small JSON/SSE API. README.md has the game design and API table.
 | Local preflight builds the same Go as CI | exact patch pin on the Dockerfile `FROM` |
 | `go build` doesn't dirty the tree | `/golf` is untracked and in `.gitignore` |
 | A dev server never holds preflight's port 8080 | `.claude/launch.json` uses 8081; `/verify` uses 8082 and refuses taken ports |
+
+- `node tools/look/pace-test.mjs` checks when the game gives up picture quality (`web/js/gfx/pace.js`). Run it after touching that file.

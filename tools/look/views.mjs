@@ -5,6 +5,8 @@ export const VIEWS = {
   title: { title: true },
   'h1-tee': { hole: 1 },
   'h1-worst': { hole: 1, run: `for(let i=0;i<9&&golf.gfx.degrade();i++); dispatchEvent(new Event('resize'))` },   // every quality step given up
+  'h1-lost': { hole: 1, run: `(async () => { const x = document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context'); x.loseContext(); await new Promise(r => setTimeout(r, 400)); x.restoreContext(); })()`, wait: 2500 },   // the graphics card was taken away and given back: must match h1-tee
+  'h1-unscope': { hole: 1, run: `(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), c = document.querySelector('canvas'), m = (t, o) => (t === 'mousedown' ? c : window).dispatchEvent(new MouseEvent(t, { button: 2, bubbles: true, ...o })); m('mousedown'); await w(900); m('mouseup'); })()`, wait: 1500 },   // zoomed in and out again: no missing trees at the sides
   'h1-tee-hud': { hole: 1, hideHud: false },
   'h1-fairway': place(1, -2, -120),
   'h1-green': place(1, 10, -240),
@@ -15,6 +17,8 @@ export const VIEWS = {
   'h1-over': { hole: 1, run: `dispatchEvent(new KeyboardEvent('keydown',{code:'KeyO',key:'o',bubbles:true}))`, wait: 1600 },
   'h2-tee': { hole: 2 },
   'h2-bank': place(2, 14, -62),
+  'h2-low': place(2, -8, -38),        // beside the pond, on land lower than its water
+  'h2-dam': place(2, -6, -42.5),
   'h2-pond': place(2, -3, -40),
   'h3-tee': { hole: 3 },
   'h3-trees': place(3, -26, -84),
@@ -27,6 +31,7 @@ export const VIEWS = {
   'h8-tee': { hole: 8 },
   'h8-end': place(8, 1.2, -16),
   'h9-tee': { hole: 9 },
+  'h9-pond': place(9, -6, -143),
   'h9-boss': place(9, 8, -350),
   'h1-flight': { hole: 1, run: `golf.swing({power:1})`, wait: 2300 },
   'h1-walk': { hole: 1, run: `golf.swing({power:.5}); new Promise(r=>setTimeout(()=>{golf.skip();r()},400))`, wait: 900 },

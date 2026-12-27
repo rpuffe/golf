@@ -34,6 +34,8 @@ export function createSky(scene, renderer, tier) {
   const probe = new THREE.Scene(); probe.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), dome(true)));
   const pmrem = new THREE.PMREMGenerator(renderer);
   let probeRT = null;
+  const bake = () => { probeRT?.dispose(); probeRT = pmrem.fromScene(probe, 0, 0.1, 100); scene.environment = probeRT.texture; };
+  renderer.domElement.addEventListener('webglcontextrestored', bake);   // three.js brings back everything but this
 
   const sun = new THREE.DirectionalLight(0xffffff, 3);
   sun.castShadow = true; sun.shadow.mapSize.set(tier.shadow, tier.shadow);
@@ -61,7 +63,7 @@ export function createSky(scene, renderer, tier) {
       hazeSun.set([sunDir.x, sunDir.y, sunDir.z, 0.88]);
       uni.uSunC.value.toArray(hazeGlow); const k = L.night ? 0.12 : 0.55; for (let j = 0; j < 3; j++) hazeGlow[j] *= k;
       light();
-      probeRT?.dispose(); probeRT = pmrem.fromScene(probe, 0, 0.1, 100); scene.environment = probeRT.texture;
+      bake();
       return L;
     },
     // 0 = the hole's own light, 1 = the graveyard scare: the lamps go down and the fog comes in
