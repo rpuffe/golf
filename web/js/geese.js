@@ -105,9 +105,7 @@ function onEllipsoid(c, r, dir, push = 0) {
   return new THREE.Vector3(c[0] + d.x * (t + push), c[1] + d.y * (t + push), c[2] + d.z * (t + push));
 }
 
-// Canvas textures, cached. Spheres map canvas rows to latitude, so:
-// - gradTex(stops) on an unrotated body: back (top row) -> belly (bottom row);
-// - barTex on a wing whose geometry was turned pole-forward: rows run front -> back.
+// Canvas textures, cached.
 const _tex = new Map();
 function canvasTex(key, w, h, draw) {
   if (_tex.has(key)) return _tex.get(key);
@@ -266,7 +264,7 @@ const FORMS = {
 // the head levels out; leaning back starts high, like a recoil.
 const DOWN = [1.35, 1.6, 1.5, 1.25, 1], BACK = [0.55, 0.95, 1.2, 1.15, 1], TURN = [0.2, 0.45, 0.7, 0.9, 1];
 const CHAIN = ['neck1', 'neck2', 'neck3', 'neck4', 'head'];
-const LEG_TOP = 0.33, FOOT_Z = 0.06, STEP = 0.08;     // FOOT_Z and STEP are the caller's: footL.position.z = 0.06 +- 0.08
+const FOOT_Z = 0.06, STEP = 0.08;     // FOOT_Z and STEP are the caller's: footL.position.z = 0.06 +- 0.08
 const OPEN = { L: new THREE.Quaternion(), R: new THREE.Quaternion() };
 { // an open wing: its outer face turns up, its tip turns out, its top edge trails
   const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0));
