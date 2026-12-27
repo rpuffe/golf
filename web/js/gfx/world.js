@@ -1,14 +1,14 @@
 // The front door of the world renderer: main.js makes one of these, asks it to
 // build each hole, and lets it draw every frame.
 
-import { pickTier } from './shared.js';
+import { pickTier, uni } from './shared.js';
 import { createSky } from './sky.js';
 import { buildGround } from './ground.js';
 import { buildWater } from './water.js';
 import { buildTrees } from './trees.js';
 import { placeScenery, buildScenery } from './scenery.js';
 import { createPicture } from './post.js';
-import { uni } from './shared.js';
+import { createPace } from './pace.js';
 
 // How many quality steps this device had to give up, kept for a week so one bad
 // afternoon doesn't dull the game for good.
@@ -25,11 +25,15 @@ export function createGfx(renderer, scene, camera) {
   const env = createSky(scene, renderer, tier), picture = createPicture(renderer, scene, camera, tier);
   let ground = null, trees = null, dropped = 0;
   for (const n = recall(); dropped < n && picture.degrade(null);) dropped++;
+  // Drop one step of quality; false when there is nothing left to drop.
+  const degrade = () => !!picture.degrade(ground.userData) && !!++dropped;
+  const pace = createPace(degrade, () => remember(dropped));
   return {
     env, scene, tier: picture.tier,
     // Adds hole i's land, water, woods and horizon to group; returns { trees, light }.
     build(i, course, placed, group) {
       const light = env.apply(i);
+      pace.restart();       // a new hole stutters while it loads
       ground = buildGround(course, placed, env.sunDir, picture.tier());
       const { survey } = ground.userData;
       trees = buildTrees(placed, placeScenery(course, placed, survey), tier);
@@ -44,11 +48,10 @@ export function createGfx(renderer, scene, camera) {
       picture.render();
     },
     setCup(r) { uni.uCup.value.z = r; },   // a power-up widened the hole
-    // The game is running slow: drop some quality, and start there next time.
-    degrade() {
-      if (!picture.degrade(ground.userData)) return false;
-      remember(++dropped); return true;
-    },
+    degrade,
+    // Once a second with the frame rate, or null when that second wasn't a fair
+    // one (hidden, a menu). Returns true when the picture changed size.
+    pace(fps) { if (fps === null) { pace.restart(3); return false; } return pace.tick(fps); },
     // What a frame costs, for tools/look: the card's own clock, then the
     // processor's, then how much was drawn.
     async bench(frames = 40) {

@@ -127,9 +127,9 @@ export function buildTrees(trees, scenery, tier) {
     });
   });
   const cam = new THREE.Vector3(Infinity, 0, 0), look = new THREE.Vector3(), now = new THREE.Vector3();
-  let hidden = null;
+  let hidden = null, fov = 0, aspect = 0;
   const refill = camera => {
-    camera.getWorldDirection(look); cam.copy(camera.position);
+    camera.getWorldDirection(look); cam.copy(camera.position); ({ fov, aspect } = camera);
     const cos = Math.cos(Math.min(1.5, Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect)) + 0.2));
     for (const b of bucket) for (const im of b) im.count = 0;
     for (const it of items) {
@@ -147,7 +147,7 @@ export function buildTrees(trees, scenery, tier) {
     // hide(fn): take away the trees fn(t) picks (a camera move that must see
     // past them). hide(null) brings everything back.
     hide(fn) { hidden = fn; cam.x = Infinity; },
-    update(camera) { camera.getWorldDirection(now); if (cam.distanceToSquared(camera.position) > 2.25 || now.dot(look) < 0.996) refill(camera); },
+    update(camera) { camera.getWorldDirection(now); if (cam.distanceToSquared(camera.position) > 2.25 || now.dot(look) < 0.996 || camera.fov > fov + 1 || camera.aspect > aspect + 0.01) refill(camera); },
   };
   return G;
 }

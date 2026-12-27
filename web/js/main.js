@@ -512,6 +512,7 @@ function startRound(startHole = 0) {
 function disposeGroup(g) {
   g.traverse(o => {
     if (o.geometry) o.geometry.dispose();
+    if (o.isInstancedMesh) o.dispose();
     if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.map?.dispose(); m.dispose(); });
   });
   scene.remove(g);
@@ -5830,10 +5831,7 @@ function frame() {
   if (fpsAcc > 1) {
     G.fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
     // adaptive quality: step the quality down while we're under ~45 fps
-    if (!document.hidden && G.mode !== 'title') {
-      G.slowSecs = G.fps < 45 ? (G.slowSecs ?? 0) + 1 : 0;
-      if (G.slowSecs >= 3 && gfx.degrade()) { resize(); G.slowSecs = 0; }
-    }
+    if (gfx.pace(document.hidden || rawDt > 1 || G.mode === 'title' ? null : G.fps)) resize();
   }
   if (G.course) {
     keyAim(dt);
