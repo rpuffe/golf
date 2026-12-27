@@ -6,7 +6,7 @@ export const VIEWS = {
   'h1-tee': { hole: 1 },
   'h1-worst': { hole: 1, run: `for(let i=0;i<9&&golf.gfx.degrade();i++); dispatchEvent(new Event('resize'))` },   // every quality step given up
   'h1-lost': { hole: 1, run: `(async () => { const x = document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context'); x.loseContext(); await new Promise(r => setTimeout(r, 400)); x.restoreContext(); })()`, wait: 2500 },   // the graphics card was taken away and given back: must match h1-tee
-  'h1-unscope': { hole: 1, run: `(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), c = document.querySelector('canvas'), m = (t, o) => (t === 'mousedown' ? c : window).dispatchEvent(new MouseEvent(t, { button: 2, bubbles: true, ...o })); m('mousedown'); await w(900); m('mouseup'); })()`, wait: 1500 },   // zoomed in and out again: no missing trees at the sides
+  'h1-unscope': { hole: 1, run: `(async () => { const w = ms => new Promise(r => setTimeout(r, ms)); golf.scope(true); await w(900); golf.aim(55, -248); await w(500); golf.scope(false); })()`, wait: 1500 },   // zoomed in, aimed right, zoomed out: no missing trees at the sides
   'h1-tee-hud': { hole: 1, hideHud: false },
   'h1-fairway': place(1, -2, -120),
   'h1-green': place(1, 10, -240),

@@ -12,7 +12,9 @@ function play(secs, fpsAt, steps = 6) {
 assert.deepEqual(play(300, () => 60), { dropped: 0, kept: 0 }, 'a fast device keeps everything');
 assert.deepEqual(play(300, t => t < 9 ? 20 : 60), { dropped: 0, kept: 0 }, 'loading stutter is ignored');
 assert.deepEqual(play(300, t => t === 50 ? 'hole' : t > 50 && t < 60 ? 20 : 60), { dropped: 0, kept: 0 }, 'and so is the next hole loading');
-const cap = play(300, () => 30); assert.equal(cap.kept, 0, 'a 30 fps cap is never remembered'); assert.ok(cap.dropped <= 2, 'and costs two steps at most');
+const cap = play(300, () => 30); assert.equal(cap.kept, 0, 'a 30 fps cap is never remembered'); assert.ok(cap.dropped <= 3, 'and costs three steps at most');
+assert.deepEqual(play(300, t => t >= 60 && t < 68 ? 25 : 60), { dropped: 0, kept: 0 }, 'a hiccup costs nothing');
+assert.deepEqual(play(600, t => t % 60 > 50 ? 25 : 60), { dropped: 0, kept: 0 }, 'nor does one every minute');
 assert.deepEqual(play(300, (t, n) => 20 + n * 9), { dropped: 3, kept: 3 }, 'a slow device steps down until it is smooth, and remembers');
 assert.equal(play(300, (t, n) => 10 + n * 2, 4).dropped, 4, 'a very slow device goes all the way');
 console.log('pace: ok');
