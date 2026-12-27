@@ -1,185 +1,25 @@
-// Scene construction: sky, light, terrain, trees, flag, graveyard, goose and
-// ball meshes. Everything is procedural geometry — no asset files.
+// Things that stand on the course: flag, graveyard, goose, ball, club and prop
+// meshes. The land, sky and trees are in gfx/. Everything is procedural
+// geometry: no asset files.
 
 import * as THREE from 'three';
-import { buildTerrainMesh, buildWater, buildGreenMesh } from './terrain.js';
-import { fbm } from './course.js';
 import { mulberry32, placeTrees, treeColliders, miniRails } from './trees.js';
 export { mulberry32, placeTrees, treeColliders };
 import { R, CUP_R } from './physics.js';
-
-// ---------------------------------------------------------------- sky
-const SKY_VS = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`;
-const SKY_FS = `
-uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol;
-varying vec3 vDir;
-void main(){
-  vec3 d = normalize(vDir);
-  float h = d.y;
-  vec3 c = mix(horizon, mid, smoothstep(-0.02, 0.18, h));
-  c = mix(c, top, smoothstep(0.18, 0.75, h));
-  float s = max(dot(d, normalize(sunDir)), 0.0);
-  c += sunCol * (pow(s, 900.0) * 3.0 + pow(s, 24.0) * 0.45 + pow(s, 4.0) * 0.18);
-  if (h < 0.0) c = mix(c, horizon * 0.85, smoothstep(0.0, -0.1, h));
-  gl_FragColor = vec4(c, 1.0);
-}`;
-
-// Time of day per hole: the sun sinks as the round goes on.
-export const LIGHTING = [
-  { elev: 20, az: -35, top: 0x3d5fa8, mid: 0x9fb4d8, horizon: 0xffd29a, sun: 0xffe2a8, fog: 0xe9c99b, sunI: 3.0, hemi: 1.0 },
-  { elev: 13, az: -20, top: 0x3b4f98, mid: 0xb39ac4, horizon: 0xffbe85, sun: 0xffcf8a, fog: 0xe6b48c, sunI: 2.7, hemi: 0.9 },
-  { elev: 11, az: 10,  top: 0x34428e, mid: 0xc48fb0, horizon: 0xffae76, sun: 0xffbf7e, fog: 0xe0a88c, sunI: 2.8, hemi: 1.15 },
-  { elev: 7,  az: 25,  top: 0x2c2a6e, mid: 0xb8709a, horizon: 0xff9a5e, sun: 0xffab62, fog: 0xd59482, sunI: 2.7, hemi: 1.25 },
-  // [4] the Bowling Green: the last of the sun, warm, long shadows
-  { elev: 5,  az: 30,  top: 0x26235f, mid: 0x9b5f92, horizon: 0xff8650, sun: 0xff9a56, fog: 0xc07f7d, sunI: 2.4, hemi: 1.22 },
-  { elev: 3,  az: 35,  top: 0x1e1c58, mid: 0x7d4f8a, horizon: 0xff7440, sun: 0xff8a4a, fog: 0xa86a78, sunI: 2.0, hemi: 1.2 },
-  // night: the sun disc doubles as the moon
-  { elev: 12, az: -12, top: 0x060a1e, mid: 0x15203f, horizon: 0x34446a, sun: 0xb4ccff, fog: 0x18213a, sunI: 0.6, hemi: 0.75, night: true, fogNear: 35, fogFar: 240 },
-  // [7] crazy golf: neon night, short fog, a bright hemi so the felt reads
-  { elev: 18, az: -25, top: 0x0b0824, mid: 0x251a4f, horizon: 0x5a3a7e, sun: 0xd8c8ff, fog: 0x1c1838, sunI: 0.8, hemi: 1.05, night: true, fogNear: 60, fogFar: 420 },
-  { elev: 30, az: 8,   top: 0x04061a, mid: 0x0f1a3e, horizon: 0x283866, sun: 0xe2eaff, fog: 0x121a30, sunI: 0.9, hemi: 0.85, night: true, fogNear: 160, fogFar: 1100 },
-];
-
-export function createSky(scene) {
-  const uni = {
-    top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, horizon: { value: new THREE.Color() },
-    sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color() },
-  };
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(1800, 32, 16),
-    new THREE.ShaderMaterial({ uniforms: uni, vertexShader: SKY_VS, fragmentShader: SKY_FS, side: THREE.BackSide, depthWrite: false, fog: false }));
-  sky.frustumCulled = false; sky.renderOrder = -1;
-  scene.add(sky);
-  const sun = new THREE.DirectionalLight(0xffffff, 3);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  const sc = sun.shadow.camera; sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 400;
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
-  scene.add(sun); scene.add(sun.target);
-  const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x4a3a20, 1);
-  scene.add(hemi);
-  scene.fog = new THREE.Fog(0xe9c99b, 120, 900);
-  const sunDir = new THREE.Vector3();
-  return {
-    sky, sun, hemi, sunDir,
-    apply(i) {
-      const L = LIGHTING[Math.min(i, LIGHTING.length - 1)];
-      const e = L.elev * Math.PI / 180, a = L.az * Math.PI / 180;
-      sunDir.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).normalize();
-      uni.top.value.set(L.top); uni.mid.value.set(L.mid); uni.horizon.value.set(L.horizon);
-      uni.sunDir.value.copy(sunDir); uni.sunCol.value.set(L.sun);
-      sun.color.set(L.sun); sun.intensity = L.sunI; hemi.intensity = L.hemi;
-      hemi.color.set(L.mid).lerp(new THREE.Color(0xffffff), 0.35); hemi.groundColor.set(L.night ? 0x1a1a24 : 0x5a4a30); scene.fog.color.set(L.fog);
-      scene.fog.near = L.fogNear ?? 120; scene.fog.far = L.fogFar ?? 900;
-      return L;
-    },
-    follow(p) { // keep the shadow frustum around the action
-      sun.position.set(p.x + sunDir.x * 150, p.y + sunDir.y * 150, p.z + sunDir.z * 150);
-      sun.target.position.copy(p);
-    },
-  };
-}
-
-// Stylised trees for the golden-hour diorama: two-blob "cloud" canopies in a
-// warm palette (with the odd autumn tree), two-tier pines, and a gentle sway
-// in the wind done in the vertex shader (no per-frame CPU cost).
-export const treeTime = { value: 0 };
-function swayMaterial(opts) {
-  const m = new THREE.MeshStandardMaterial(opts);
-  m.onBeforeCompile = sh => {
-    sh.uniforms.uTime = treeTime;
-    sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      #ifdef USE_INSTANCING
-        vec3 ip = instanceMatrix[3].xyz;
-        float ph = ip.x * 0.37 + ip.z * 0.23;
-        float sway = (sin(uTime * 1.3 + ph) * 0.6 + sin(uTime * 2.7 + ph * 1.7) * 0.25) * 0.06 * max(0.0, position.y + 0.6);
-        transformed.x += sway; transformed.z += sway * 0.6;
-      #endif`);
-  };
-  return m;
-}
-export function buildTreeMeshes(trees) {
-  const g = new THREE.Group();
-  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.34, 1, 6); trunkGeo.translate(0, 0.5, 0);
-  const roundGeo = new THREE.IcosahedronGeometry(1, 1);
-  const puffGeo = new THREE.IcosahedronGeometry(0.62, 1);
-  const pineGeo = new THREE.ConeGeometry(1, 1.6, 7); pineGeo.translate(0, 0.8, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a3d26, roughness: 1 });
-  const leafMat = swayMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true });
-  const rounds = trees.filter(t => !t.pine), pines = trees.filter(t => t.pine);
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
-  const rm = new THREE.InstancedMesh(roundGeo, leafMat, rounds.length || 1);
-  const pm = new THREE.InstancedMesh(puffGeo, leafMat, rounds.length || 1);   // a second, lighter blob on top
-  const cones = new THREE.InstancedMesh(pineGeo, leafMat, (pines.length || 1) * 2);   // two tiers per pine
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
-  trees.forEach((t, i) => { m.compose(p.set(t.x, t.y - 0.2, t.z), q.identity(), sc.set(t.s, t.trunkH + 0.4, t.s)); trunks.setMatrixAt(i, m); });
-  // warm greens, a few golden and a few autumn trees: the course at sunset
-  const leaf = t => {
-    const r = (t.hue * 7.13) % 1;
-    if (r < 0.07) return col.setHSL(0.04 + t.hue * 0.03, 0.62, 0.42);    // autumn red-orange
-    if (r < 0.16) return col.setHSL(0.11 + t.hue * 0.03, 0.62, 0.45);    // golden
-    return col.setHSL(0.22 + t.hue * 0.1, 0.42, 0.26 + t.hue * 0.1);
-  };
-  rounds.forEach((t, i) => {
-    q.setFromAxisAngle(p.set(0, 1, 0), t.hue * 6);
-    m.compose(p.set(t.x, t.y + t.trunkH + t.canopyR * 0.75, t.z), q, sc.set(t.canopyR, t.canopyR * 0.85, t.canopyR)); rm.setMatrixAt(i, m);
-    rm.setColorAt(i, leaf(t));
-    const a = t.hue * 9, off = t.canopyR * 0.42;
-    m.compose(p.set(t.x + Math.cos(a) * off, t.y + t.trunkH + t.canopyR * 1.25, t.z + Math.sin(a) * off), q, sc.set(t.canopyR, t.canopyR * 0.85, t.canopyR)); pm.setMatrixAt(i, m);
-    pm.setColorAt(i, leaf(t).offsetHSL(0.01, 0.04, 0.08));
-  });
-  pines.forEach((t, i) => {
-    const base = t.y + t.trunkH * 0.45, w = t.canopyR * 0.85, h = t.canopyR * 1.15;
-    m.compose(p.set(t.x, base, t.z), q.identity(), sc.set(w, h, w)); cones.setMatrixAt(i * 2, m);
-    cones.setColorAt(i * 2, col.setHSL(0.33 + t.hue * 0.05, 0.4, 0.17 + t.hue * 0.06));
-    m.compose(p.set(t.x, base + h * 0.95, t.z), q.identity(), sc.set(w * 0.68, h * 0.85, w * 0.68)); cones.setMatrixAt(i * 2 + 1, m);
-    cones.setColorAt(i * 2 + 1, col.setHSL(0.33 + t.hue * 0.05, 0.42, 0.22 + t.hue * 0.06));
-  });
-  for (const im of [trunks, rm, pm, cones]) { im.castShadow = true; im.receiveShadow = true; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; g.add(im); }
-  if (!rounds.length) { rm.count = 0; pm.count = 0; }
-  if (!pines.length) cones.count = 0;
-  // hide(fn): shrink away the trees fn(t) picks (a camera move that must see
-  // past them), restore the rest. hide(null) brings everything back.
-  const saved = [trunks, rm, pm, cones].map(im => im.instanceMatrix.array.slice());
-  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-  const slots = trees.map((t, i) => t.pine
-    ? [[0, i], [3, pines.indexOf(t) * 2], [3, pines.indexOf(t) * 2 + 1]]
-    : [[0, i], [1, rounds.indexOf(t)], [2, rounds.indexOf(t)]]);
-  g.userData.hide = fn => {
-    const ims = [trunks, rm, pm, cones];
-    ims.forEach((im, k) => im.instanceMatrix.array.set(saved[k]));
-    if (fn) trees.forEach((t, i) => { if (fn(t)) for (const [k, j] of slots[i]) ims[k].setMatrixAt(j, zero); });
-    for (const im of ims) { im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere?.(); }
-  };
-  g.userData.trees = trees;
-  return g;
-}
-
-// Distant hills ringing the course so the horizon isn't bare.
-export function buildBackdrop(center) {
-  const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: 0x5b5a7a, roughness: 1, flatShading: true });
-  const rng = mulberry32(99);
-  for (let i = 0; i < 36; i++) {
-    const a = (i / 36) * Math.PI * 2 + rng() * 0.1, d = 520 + rng() * 200;
-    const h = 40 + rng() * 90, r = 90 + rng() * 80;
-    const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), mat);
-    m.position.set(center.x + Math.cos(a) * d, h / 2 - 12, center.z + Math.sin(a) * d);
-    m.rotation.y = rng() * 6;
-    g.add(m);
-  }
-  return g;
-}
 
 // ---------------------------------------------------------- flag + cup
 export function buildFlag(course, pin) {
   const g = new THREE.Group();
   const y = course.h(pin[0], pin[1]);
   g.position.set(pin[0], y, pin[1]);
-  // the cup and rim always draw on top of the green overlay
-  const cup = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 32), new THREE.MeshBasicMaterial({ color: 0x0b0d08, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 }));
-  cup.rotation.x = -Math.PI / 2; cup.position.y = 0.02; cup.renderOrder = 4;
-  const rim = new THREE.Mesh(new THREE.RingGeometry(CUP_R, CUP_R + 0.03, 32), new THREE.MeshBasicMaterial({ color: 0xf4f4ea, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 }));
-  rim.rotation.x = -Math.PI / 2; rim.position.y = 0.021; rim.renderOrder = 4;
+  // a real hole (gfx/ground.js cuts the turf away): a pale lip falling into the dark
+  const hole = new THREE.Group(), liner = new THREE.CylinderGeometry(CUP_R, CUP_R, 0.3, 40, 6, true), tone = [];
+  for (let i = 0; i < liner.attributes.position.count; i++) { const k = Math.max(0.015, ((liner.attributes.position.getY(i) + 0.15) / 0.3) ** 3 * 0.75); tone.push(k, k, k * 0.92); }
+  liner.setAttribute('color', new THREE.Float32BufferAttribute(tone, 3)); liner.translate(0, -0.135, 0);
+  const cup = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 32).rotateX(-Math.PI / 2).translate(0, -0.28, 0), new THREE.MeshBasicMaterial({ color: 0x050604 }));
+  const rim = new THREE.Mesh(new THREE.RingGeometry(CUP_R - 0.004, CUP_R + 0.022, 48).rotateX(-Math.PI / 2).translate(0, 0.018, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, emissive: 0x55534a, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 }));
+  rim.renderOrder = 4;
+  hole.add(new THREE.Mesh(liner, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.BackSide })), cup, rim);
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.6, 6), new THREE.MeshStandardMaterial({ color: 0xf2efe6 }));
   pole.position.y = 1.3; pole.castShadow = true;
   const clothGeo = new THREE.PlaneGeometry(0.9, 0.55, 10, 4); clothGeo.translate(0.45, 0, 0);
@@ -190,8 +30,8 @@ export function buildFlag(course, pin) {
   const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 40, 6, 1, true),
     new THREE.MeshBasicMaterial({ color: 0xfff1b0, transparent: true, opacity: 0.18, depthWrite: false }));
   beacon.position.y = 22;
-  g.add(cup, rim, pole, cloth, beacon);
-  g.userData = { cloth, beacon };
+  g.add(hole, pole, cloth, beacon);
+  g.userData = { cloth, beacon, hole };
   return g;
 }
 export function waveFlag(flag, t, wind) {
@@ -261,43 +101,6 @@ export function buildTombstone(lines, big = false) {
   body.castShadow = top.castShadow = true;
   g.add(body, top);
   g.rotation.z = (Math.random() - 0.5) * 0.12;
-  return g;
-}
-
-// --------------------------------------------------------------- goose
-export function buildGoose() {
-  const g = new THREE.Group();
-  const white = new THREE.MeshStandardMaterial({ color: 0xf6f4ee, roughness: 0.85, emissive: 0x3a3833 });
-  const grey = new THREE.MeshStandardMaterial({ color: 0xc9c7c0, roughness: 0.85 });
-  const orange = new THREE.MeshStandardMaterial({ color: 0xff8a1e, roughness: 0.6 });
-  const black = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), white);
-  body.scale.set(1, 0.78, 1.45); body.position.y = 0.5; body.castShadow = true;
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 8), white);
-  tail.rotation.x = -Math.PI / 2 - 0.5; tail.position.set(0, 0.6, -0.48);
-  const wingL = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), grey); wingL.scale.set(0.35, 0.7, 1.4); wingL.position.set(0.27, 0.55, -0.05);
-  const wingR = wingL.clone(); wingR.position.x = -0.27;
-  const neckPivot = new THREE.Group(); neckPivot.position.set(0, 0.62, 0.35);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.1, 0.55, 8), white); neck.position.y = 0.26; neck.castShadow = true;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), white); head.position.set(0, 0.56, 0.05); head.scale.set(0.9, 0.9, 1.2);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 8), orange); beak.rotation.x = Math.PI / 2; beak.position.set(0, 0.54, 0.22);
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 6), black); eyeL.position.set(0.08, 0.6, 0.1);
-  const eyeR = eyeL.clone(); eyeR.position.x = -0.08;
-  neckPivot.add(neck, head, beak, eyeL, eyeR);
-  const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.3, 6), orange); legL.position.set(0.1, 0.15, 0.02);
-  const legR = legL.clone(); legR.position.x = -0.1;
-  const footGeo = new THREE.BoxGeometry(0.12, 0.02, 0.14);
-  const footL = new THREE.Mesh(footGeo, orange); footL.position.set(0.1, 0.01, 0.06);
-  const footR = footL.clone(); footR.position.x = -0.1;
-  g.add(body, tail, wingL, wingR, neckPivot, legL, legR, footL, footR);
-  // the stolen ball rides in the beak
-  const carry = new THREE.Group(); carry.position.set(0, 0.5, 0.36); neckPivot.add(carry);
-  // the "!" alert
-  const alert = new THREE.Sprite(new THREE.SpriteMaterial({ map: textTexture([{ text: '!', font: 'bold 200px sans-serif' }], 128, 256, { bg: 'rgba(0,0,0,0)', fg: '#ff3b30' }), depthTest: false, transparent: true }));
-  alert.scale.set(0.5, 1, 1); alert.position.y = 1.7; alert.visible = false;
-  g.add(alert);
-  g.userData = { body, neckPivot, wingL, wingR, legL, legR, footL, footR, carry, alert };
-  g.scale.setScalar(1.15);
   return g;
 }
 
@@ -421,7 +224,7 @@ export function stretch(obj, a, b) {
   obj.scale.set(1, len, 1);
 }
 
-export { textTexture, buildTerrainMesh, buildWater, buildGreenMesh };
+export { textTexture };
 
 // ------------------------------------------------------------- windmill (hole 5)
 // A giant mini-golf windmill: white tower, red cap, four lattice sails. The

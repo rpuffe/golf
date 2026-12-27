@@ -29,7 +29,7 @@ Owner decisions, 2026-12-26. Pictures: `node --experimental-websocket tools/look
 - **The Mascot**: a sweaty human in a giant golf-ball suit; you can see their eyes through the mouth.
 - **The geese**: thugs in white suits. Swaggering chest, heavy brow, S-bend neck. The Boss is bigger, scarred and crowned.
 - **Old Tom**: the same sculpting, in translucent ghost light.
-- **The Sasquack**: 3 m of shaggy goose-yeti.
+- **The Sasquack** (owner pick, 2026-12-26: "yeti with moss"): 3 m, the yeti's shaggy pale coat and toothy orange beak, with branch antlers in autumn leaf, a moss cape and beard, and red mushrooms on its shoulders.
 
 ## Milestones
 

@@ -5,7 +5,7 @@
 // scored and no Go toolchain is needed. This is NOT proof that gameplay works
 // (it teleports); /verify is.
 //
-//   node --experimental-websocket tools/look/shoot.mjs <outdir> [view ...] [--query a=b] [--size 1600x900] [--touch] [--web dir]
+//   node --experimental-websocket tools/look/shoot.mjs <outdir> [view ...] [--query a=b] [--size 1600x900] [--touch] [--web dir] [--bench] [--play]
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,15 +13,18 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { VIEWS } from './views.mjs';
+import { PLAY } from './play.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf('--' + k); if (i < 0) return d; const v = argv[i + 1]; argv.splice(i, 2); return v; };
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const play = argv.includes('--play') && !!argv.splice(argv.indexOf('--play'), 1);
+const bench = argv.includes('--bench') && !!argv.splice(argv.indexOf('--bench'), 1);
 const query = opt('query', ''), web = path.resolve(opt('web', path.join(root, 'web')));
 const [W, H] = opt('size', '1600x900').split('x').map(Number);
 const touch = argv.includes('--touch') && !!argv.splice(argv.indexOf('--touch'), 1);
 const out = path.resolve(argv.shift() ?? 'shots');
-const wanted = argv.length ? argv : Object.keys(VIEWS);
+const wanted = argv.length ? argv : play ? ['h1-tee'] : Object.keys(VIEWS);
 fs.mkdirSync(out, { recursive: true });
 
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.json': 'application/json', '.glb': 'model/gltf-binary', '.hdr': 'application/octet-stream' };
@@ -83,8 +86,10 @@ try {
       const s = await cdp('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(s.result.data, 'base64'));
       console.log(name, JSON.stringify(await js(`({mode:golf.state().mode, fps:Math.round(golf.state().fps)})`)));
+      if (bench) console.log('  ' + await js('golf.gfx.bench()'));
     } catch (e) { failed++; console.error(name, 'FAILED', e.message); }
   }
+  if (play) { const r = await js(PLAY); console.log(r); if (/NOT|REFUSED/.test(r)) failed++; }
   console.log('gpu:', await js(`(()=>{const g=document.createElement('canvas').getContext('webgl2');const e=g.getExtension('WEBGL_debug_renderer_info');return g.getParameter(e.UNMASKED_RENDERER_WEBGL)})()`));
   if (errors.length) { failed++; console.error('page errors:\n' + [...new Set(errors)].slice(0, 10).join('\n')); }
 } finally {
