@@ -4063,7 +4063,7 @@ function sasqShot(tree, ux, uz, L, camAt) {
   return { stand, heroAt, heroA: hero.a };
 }
 // the beats, in seconds: the camera holds on it a good while before it swings
-const SQ = { drop: 1.5, land: 1.85, roarEnd: 3.4, grabEnd: 3.8, pine: 3.8, tee: 4.0, throw: 5.4, swing: 5.5 };
+const SQ = { drop: 1.5, land: 1.85, roarEnd: 3.4, grabEnd: 3.8, pine: 3.8, tee: 4.0, throw: 5.4, swing: 5.65 };   // swing = the moment the pine meets the ball
 function sasqOnce(key, fn) { if (!G.sasq.fired[key]) { G.sasq.fired[key] = true; fn(); } }
 function updateSasquack(dt) {
   const S = G.sasq; if (!S) return;
