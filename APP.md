@@ -24,6 +24,7 @@ plus a small JSON/SSE API. README.md has the game design and API table.
 - The look is settled in `design/look.md`. Judge a graphics change on before and after shots of the same view.
 - Turf edges in `web/js/gfx/ground.js` come from the same distances as `course.surface()`. Change one, change both, or the ball lies on something the player can't see.
 - A new material needs no fog or light code: `gfx/shared.js` patches three's fog chunks for every material. A raw `ShaderMaterial` has to call `haze()` itself.
+- Props are one mesh each: add parts to a `Kit` (`web/js/gfx/kit.js`) and take `.mesh()`. All kits share one material, so never dispose or tint it; colour goes in per part. Sink bases well below `course.h`: the drawn ground is a mesh and sits lower on banks.
 - Trivy flags `stdlib` CVEs: bump the pinned `golang:1.26.x-alpine` in the Dockerfile to the fixed version Trivy names. It's not app code.
 - A stored score logs `round complete:`, which emails the platform operator through the `round-played` alert on golf and golf-dev alike. Don't script score posts against deployed URLs.
 

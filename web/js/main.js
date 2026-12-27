@@ -139,17 +139,7 @@ function makeLabel2() {
 }
 const aimLabel = makeLabel2();
 // Your balls have names, so they have faces: googly eyes that turn to watch you.
-const ballEyes = new THREE.Group();
-{
-  const white = new THREE.MeshBasicMaterial({ color: 0xffffff }), black = new THREE.MeshBasicMaterial({ color: 0x111111 });
-  for (const sx of [-1, 1]) {
-    const e = new THREE.Mesh(new THREE.SphereGeometry(R * 0.4, 10, 8), white);
-    e.position.set(sx * R * 0.4, R * 0.42, R * 0.7);
-    const p = new THREE.Mesh(new THREE.SphereGeometry(R * 0.2, 8, 6), black);
-    p.position.set(0, 0, R * 0.28); e.add(p); e.userData.pupil = p;
-    ballEyes.add(e);
-  }
-}
+const ballEyes = W.buildBallEyes();
 ballMesh.add(ballEyes);
 const ballTag = makeLabel2();   // "Hi, I'm Clover." floating over the ball for a few seconds
 // Signature animations (council round 6, §10.5): each ball acts out its
@@ -325,52 +315,13 @@ function updatePuttRead() {
 const trailMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
 const oldTrailMat = new THREE.LineBasicMaterial({ color: 0xfff4d0, transparent: true, opacity: 0.28, depthWrite: false });
 const ghostTrailMat = new THREE.LineBasicMaterial({ color: 0x7ff6ff, transparent: true, opacity: 0.85, depthWrite: false });
-function makeTrail(mat, n = 4000) {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-  g.setDrawRange(0, 0);
-  const l = new THREE.Line(g, mat); l.frustumCulled = false; scene.add(l);
-  return l;
-}
+function makeTrail(mat, n) { const l = W.buildTrail(mat, n); scene.add(l); return l; }
 const liveTrail = makeTrail(trailMat), ghostTrail = makeTrail(ghostTrailMat);
-function fillTrail(line, shot, upto) {
-  const a = line.geometry.attributes.position;
-  const n = Math.min(Math.floor(upto) + 1, shot.n, a.count);
-  for (let i = 0; i < n; i++) a.setXYZ(i, shot.frames[i * 3], shot.frames[i * 3 + 1], shot.frames[i * 3 + 2]);
-  a.needsUpdate = true; line.geometry.setDrawRange(0, n);
-}
+const fillTrail = W.fillTrail;
 
 // ------------------------------------------------------------ particles
-const MAXP = 900;
-const pGeo = new THREE.BufferGeometry();
-const pPos = new Float32Array(MAXP * 3), pCol = new Float32Array(MAXP * 3);
-const pVel = new Float32Array(MAXP * 3), pLife = new Float32Array(MAXP), pGrav = new Float32Array(MAXP);
-pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
-const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.16, vertexColors: true, transparent: true, depthWrite: false, map: W.glowTexture(), alphaTest: 0.02 }));   // soft round dots, not squares
-particles.frustumCulled = false; scene.add(particles);
-let pNext = 0;
-function burst(x, y, z, n, color, { speed = 3, up = 2, life = 1.2, grav = 9, spread = 1 } = {}) {
-  const c = new THREE.Color(color);
-  for (let i = 0; i < n; i++) {
-    const k = pNext; pNext = (pNext + 1) % MAXP;
-    pPos[k * 3] = x; pPos[k * 3 + 1] = y; pPos[k * 3 + 2] = z;
-    const a = Math.random() * Math.PI * 2, s = speed * (0.3 + Math.random() * 0.7) * spread;
-    pVel[k * 3] = Math.cos(a) * s; pVel[k * 3 + 1] = up * (0.5 + Math.random()); pVel[k * 3 + 2] = Math.sin(a) * s;
-    const v = 0.85 + Math.random() * 0.3;
-    pCol[k * 3] = c.r * v; pCol[k * 3 + 1] = c.g * v; pCol[k * 3 + 2] = c.b * v;
-    pLife[k] = life * (0.6 + Math.random() * 0.6); pGrav[k] = grav;
-  }
-}
-function updateParticles(dt) {
-  for (let k = 0; k < MAXP; k++) {
-    if (pLife[k] <= 0) { pPos[k * 3 + 1] = -9999; continue; }
-    pLife[k] -= dt;
-    pVel[k * 3 + 1] -= pGrav[k] * dt;
-    pPos[k * 3] += pVel[k * 3] * dt; pPos[k * 3 + 1] += pVel[k * 3 + 1] * dt; pPos[k * 3 + 2] += pVel[k * 3 + 2] * dt;
-  }
-  pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
-}
+const particles = W.createParticles(), burst = particles.burst;
+scene.add(particles.mesh);
 const CONFETTI = [0xff6f61, 0xffc84a, 0x4fd39a, 0x5fd3ff, 0xff7aa8, 0xffffff];
 
 // ============================================================ HUD helpers
@@ -545,12 +496,8 @@ function loadHole(i) {
   G.colliders = prepColliders([...W.treeColliders(trees, course), ...extraColliders(course, h)]);
   G.flag = W.buildFlag(course, h.pin); g.add(G.flag);
   G.slope = W.buildSlopeArrows(course); G.slope.visible = false; g.add(G.slope);
-  // tee markers
-  for (const dx of [-3.4, 3.4]) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffe9c0 }));
-    m.position.set(h.tee[0] + dx, course.h(h.tee[0] + dx, h.tee[1]) + 0.08, h.tee[1]); g.add(m);
-  }
-  if (i === 0) g.add(buildGraveyard(course, h));
+  g.add(W.buildTeeMarkers(course, h.tee));
+  if (i === 0) g.add(W.buildCemetery(course, h, graveyard().slice(-24).reverse(), graveyard().length));
   scene.add(g); G.holeGroup = g;
   ballMesh.material.emissive.setHex(G.light?.night ? 0x334455 : 0x000000);
 
@@ -583,7 +530,7 @@ function loadHole(i) {
   setupGhost();
   setupHoleExtras(h, g);
   G.docks = computeDocks(course, h);
-  for (const d of G.docks) g.add(buildDock(d));
+  for (const d of G.docks) g.add(W.buildDock(course, d));
   G.race.status = 'level'; G.race.last = 'level';
   G.mode = 'address';
   snapAddressCam();
@@ -616,30 +563,6 @@ function updateIdleHint(dt) {
   const now = performance.now();   // wall clock: a slow frame rate mustn't stretch the wait
   if (G.mode !== 'address' || swing.active || G.scoped || !G.idleSince) { G.idleSince = now; G.idleHint = false; return; }
   if (now - G.idleSince > 14000 && !G.idleHint) { hud.hint(CONTROL_HINT()); G.idleHint = true; }
-}
-
-function buildGraveyard(course, h) {
-  const g = new THREE.Group();
-  const bx = h.tee[0] - 8, bz = h.tee[1] - 9;
-  const place = (m, x, z, rot = 0.5) => { m.position.set(x, course.h(x, z) - 0.02, z); m.rotation.y = rot; g.add(m); };
-  place(W.buildTombstone([{ text: 'OLD TOM', font: 'bold 44px Georgia, serif' }, 'Club Pro', { text: 'Par was his religion', font: 'italic 22px Georgia, serif' }], true), bx, bz, 0.6);
-  const dead = graveyard().slice(-24).reverse();
-  dead.forEach((d, k) => {
-    const row = Math.floor(k / 6), col = k % 6;
-    place(W.buildTombstone([{ text: d.name, font: 'bold 32px Georgia, serif' }, { text: d.trait ?? '', font: 'italic 22px Georgia, serif' }, { text: `Hole ${d.hole} · ${d.date ?? ''}`, font: '18px Georgia, serif' }]),
-      bx - 1.6 - col * 1.1, bz + 1.2 + row * 1.2 - col * 0.3, 0.55);
-  });
-  const fence = new THREE.MeshStandardMaterial({ color: 0x3a2e28 });
-  for (let k = 0; k < 9; k++) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.8, 0.06), fence);
-    place(p, bx + 1.4 - k * 1.1, bz - 1.2 - k * 0.3, 0);
-    p.position.y += 0.4;
-  }
-  const nDead = graveyard().length;
-  const sign = W.buildLabel(nDead ? `⚰ ${nDead} BALL${nDead === 1 ? '' : 'S'} LOST` : '⚰ BALL CEMETERY', '#fff', 'rgba(40,30,30,0.75)');
-  sign.position.set(bx - 1.5, course.h(bx, bz) + 2.4, bz); sign.scale.set(2.4, 0.6, 1);
-  g.add(sign);
-  return g;
 }
 
 function vars() {
@@ -2523,26 +2446,6 @@ function computeDocks(course, h) {
   }
   return docks;
 }
-function buildDock(d) {
-  const g = new THREE.Group();
-  const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.95 }), post = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 1 });
-  const dx = d.tip.x - d.land.x, dz = d.tip.z - d.land.z, L = Math.hypot(dx, dz);
-  const top = Math.max(d.level + 0.35, G.course.h(d.land.x, d.land.z) + 0.15);
-  g.position.set(d.land.x, top, d.land.z);
-  g.rotation.y = Math.atan2(dx, dz);
-  for (let i = 0; i < Math.ceil(L / 0.6); i++) {
-    const plank = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.08, 0.5), wood);
-    plank.position.set((Math.random() - 0.5) * 0.06, 0, 0.3 + i * 0.6); plank.rotation.y = (Math.random() - 0.5) * 0.05;
-    plank.castShadow = plank.receiveShadow = true; g.add(plank);
-  }
-  for (let i = 0; i <= Math.ceil(L / 2.4); i++) for (const sx of [-0.7, 0.7]) {
-    const z = Math.min(L, i * 2.4), wx = d.land.x + dx / L * z, wz = d.land.z + dz / L * z;
-    const ground = Math.min(G.course.h(wx, wz), d.level - 0.6), hgt = top - ground + 0.3;
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, hgt, 6), post);
-    p.position.set(sx, 0.25 - hgt / 2, z); g.add(p);
-  }
-  return g;
-}
 function dockFor(splash) {
   const docks = G.docks ?? [];
   if (!docks.length) return null;
@@ -2690,7 +2593,7 @@ function holeOut(s, afterScare) {
   sfx.holed();
   hud.banner(`${name}<small>${n} stroke${n === 1 ? '' : 's'}${G.room ? '' : ` · ghost ${G.ghost.strokes.length}`}</small>`, 2600);
   roomSendProgress();
-  for (let k = 0; k < 6; k++) setTimeout(() => burst(G.cup.x, G.course.h(G.cup.x, G.cup.z) + 0.3, G.cup.z, 40, CONFETTI[k], { speed: 4, up: 6, life: 2, grav: 5 }), k * 90);
+  for (let k = 0; k < 6; k++) setTimeout(() => burst(G.cup.x, G.course.h(G.cup.x, G.cup.z) + 0.3, G.cup.z, 40, CONFETTI[k], { speed: 4, up: 6, life: 2, grav: 5, kind: 'paper' }), k * 90);
   say(n === 1 ? 'ace' : 'holed', vars(), { bump: diff <= 0 ? -40 : -15 });
   updateRace();
   G.race.round += n - G.ghost.strokes.length;
@@ -2710,7 +2613,7 @@ function crownCeremony() {
     if (G.mode !== 'holed') return;
     const a = G.crown?.away ?? { x: 0, z: -1 }, side = (k % 3 - 1) * 9, fwd = 14 + (k % 2) * 10;
     const x = px + a.x * fwd - a.z * side, z = pz + a.z * fwd + a.x * side, y = py + 12 + (k % 3) * 3;
-    burst(x, y, z, 130, CONFETTI[k % CONFETTI.length], { speed: 9, up: 1, life: 2.4, grav: 2.5, spread: 1 });
+    burst(x, y, z, 130, CONFETTI[k % CONFETTI.length], { speed: 9, up: 1, life: 2.4, grav: 2.5, spread: 1, kind: 'spark' });
     sfx.thump();
   }, 250 + k * 420);
   const sd = env.sunDir, away = Math.hypot(sd.x, sd.z) > 0.05 ? { x: sd.x / Math.hypot(sd.x, sd.z), z: sd.z / Math.hypot(sd.x, sd.z) } : { x: 0, z: -1 };
@@ -4182,15 +4085,8 @@ function gooseStash(g) {
 function buildChests(h, group) {
   G.chests = [];
   for (const [x, z] of h.lootChests ?? []) {
-    const y = G.course.h(x, z), c = new THREE.Group();
-    const olive = new THREE.MeshStandardMaterial({ color: 0x55602e, roughness: 0.8 }), stripe = new THREE.MeshStandardMaterial({ color: 0xffc72c, emissive: 0x403000, roughness: 0.6 });
-    const box = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.8, 0.9), olive); box.position.y = 0.4;
-    const band = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.14, 0.94), stripe); band.position.y = 0.5;
-    const lid = new THREE.Group(); lid.position.set(0, 0.8, -0.45);
-    const lidBox = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.16, 0.94), olive); lidBox.position.set(0, 0.08, 0.45); lid.add(lidBox);
-    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.0, depthWrite: false })); glow.position.y = 0.9;
-    c.add(box, band, lid, glow); c.position.set(x, y, z); c.rotation.y = Math.atan2(G.holeDef.tee[0] - x, G.holeDef.tee[1] - z);
-    c.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    const c = W.buildChest(), { lid, glow } = c.userData;
+    c.position.set(x, G.course.h(x, z), z); c.rotation.y = Math.atan2(h.tee[0] - x, h.tee[1] - z);
     group.add(c);
     G.chests.push({ x, z, open: false, lid, glow });
   }
@@ -4208,7 +4104,7 @@ function maybeLoot() {
     anim();
     const y = G.course.h(ch.x, ch.z);
     burst(ch.x, y + 1, ch.z, 50, 0xffd34d, { speed: 3, up: 4, life: 1.4, grav: 3 });
-    burst(ch.x, y + 1, ch.z, 30, 0x9ae07a, { speed: 2.5, up: 3, life: 1.2, grav: 3 });
+    burst(ch.x, y + 1, ch.z, 30, 0x9ae07a, { speed: 2.5, up: 3, life: 1.2, grav: 3, kind: 'paper' });
     sfx.catchBall(); sfx.wheelLand?.(true);
     hud.banner(`🎁 SUPPLY DROP!<small>${p.emoji} ${esc(p.name)}</small>`, 2200);
     return true;
@@ -4230,17 +4126,12 @@ function setupHoleExtras(h, group) {
   if (h.mini) group.add(W.buildCrazyGolf(G.course, h));
   rackPins(h);
   if (h.tombs) {
-    // a few engraved stones, cloned (shared geometry and textures) across the plot
     const dead = graveyard().slice(-5).map(d => d.name);
     const names = [...dead, 'HERE LIES PAR', 'GERALD (AGAIN)', 'A GOOD LIE', 'FORE', 'MULLIGAN'].slice(0, 6);
-    const variants = names.map(n => W.buildTombstone([{ text: n, font: 'bold 30px Georgia, serif' }, { text: 'R.I.P.', font: 'italic 24px Georgia, serif' }]));
-    for (const t of placeTombs(G.course, h)) {
-      const m = variants[t.k % variants.length].clone();
-      m.position.set(t.x, t.y - 0.03, t.z);
-      m.rotation.set(0, t.rot + Math.atan2(h.tee[0] - t.x, h.tee[1] - t.z), t.lean);
-      m.scale.setScalar(1.25);
-      group.add(m);
-    }
+    group.add(W.buildGraves(placeTombs(G.course, h).map(t => ({
+      lines: [names[t.k % names.length], { text: 'R.I.P.', size: 30 }], x: t.x, y: t.y - 0.03, z: t.z,
+      rot: t.rot + Math.atan2(h.tee[0] - t.x, h.tee[1] - t.z), lean: t.lean, scale: 1.25, candle: t.k % 5 === 0, flowers: t.k % 7 === 3,
+    })), { seed: 7 }));
   }
 }
 // The windmill never stops. Each shot starts from the blades' phase at that
@@ -4321,7 +4212,7 @@ function bowlingVerdict() {
     PINS.done = true;
     const strike = PINS.before === PINS.list.length;
     hud.banner(strike ? '🎳 STRIKE!' : '🎳 SPARE', 1800);
-    for (let k = 0; k < 4; k++) setTimeout(() => burst(PINS.def.at[0], G.course.h(PINS.def.at[0], PINS.def.at[1]) + 1, PINS.def.at[1] - 1.5, 40, CONFETTI[k], { speed: 4, up: 6, life: 2, grav: 5 }), k * 90);
+    for (let k = 0; k < 4; k++) setTimeout(() => burst(PINS.def.at[0], G.course.h(PINS.def.at[0], PINS.def.at[1]) + 1, PINS.def.at[1] - 1.5, 40, CONFETTI[k], { speed: 4, up: 6, life: 2, grav: 5, kind: 'paper' }), k * 90);
     say('strike', vars(), { bump: strike ? -20 : -8 });
     if (strike) moment(40, `Bowled a strike with ten geese on hole ${G.holeIdx + 1}`);
     return true;
@@ -5913,7 +5804,7 @@ function frame() {
     updateCarryIndicator(dt);
     updateScope(dt);
     updatePreview();
-    updateParticles(dt);
+    particles.update(dt);
     W.waveFlag(G.flag, G.time, G.wind);
     G.flag.userData.beacon.material.opacity = G.scoped ? 0.05 : 0.18;
     const pinPos = new THREE.Vector3(G.cup.x, G.course.h(G.cup.x, G.cup.z) + 2.6, G.cup.z);
@@ -6379,7 +6270,7 @@ $('roomLeave').addEventListener('click', () => { leaveRoom(); $('roomCode').valu
 
 // ============================================================ automation hook (QA + fun council)
 window.golf = {
-  gfx,
+  gfx, burst,
   state() {
     const gp = G.ghost ? ghostMesh.position : null;
     return {
