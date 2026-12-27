@@ -87,16 +87,16 @@ function plants(course, survey) {
 }
 
 // Where the land beside a pond is lower than its water, a mossy stone wall holds
-// the water in. It stands exactly on the hazard's edge: touch it and you're wet.
+// the water in. It stands just inside the hazard: the ball is never dry in it.
 function dam(course, survey) {
   const rnd = mulberry32((course.hole.seed ?? 1) * 31 + 9), list = [];
   for (const p of course.ponds) {
     const [cx, cz, rx, rz] = p.e;
     for (let a = 0; a < Math.PI * 2;) {
-      const nx = Math.cos(a) * rx * EDGE, nz = Math.sin(a) * rz * EDGE, r = Math.hypot(nx, nz), out = 1 + 0.12 / r;
-      const x = cx + nx * out, z = cz + nz * out, low = survey.height(x, z), top = p.level + 0.1;
+      const nx = Math.cos(a) * rx * EDGE, nz = Math.sin(a) * rz * EDGE, r = Math.hypot(nx, nz);
+      const x = cx + nx, z = cz + nz, low = survey.height(x, z), top = p.level + 0.1;
       if (low < p.level + 0.02) for (let y = top - 0.13, row = 0; y > low - 0.15; y -= 0.23, row++) {
-        const b = a + (row % 2) * 0.24 / r, w = 0.3 + rnd() * 0.07, lean = 1 + (0.12 + row * 0.05 + rnd() * 0.05) / r;
+        const b = a + (row % 2) * 0.24 / r, w = 0.3 + rnd() * 0.07, lean = 1 - (0.34 - row * 0.03 - rnd() * 0.03) / r;
         list.push([cx + Math.cos(b) * rx * EDGE * lean, y, cz + Math.sin(b) * rz * EDGE * lean, -Math.atan2(Math.cos(b) * rz, -Math.sin(b) * rx), w, row]);
       }
       a += 0.46 / Math.hypot(Math.sin(a) * rx * EDGE, Math.cos(a) * rz * EDGE);
