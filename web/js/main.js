@@ -5527,7 +5527,7 @@ function renderBallChoose() {
 $('ballChoose').addEventListener('click', e => {
   const b = e.target.closest('.bc'); if (!b || b.disabled || G.strokes !== 0) return;
   const box = $('ballChoose'), i = +b.dataset.i;
-  if (i === G.ballIdx) { box.classList.toggle('open'); return; }
+  if (i === G.ballIdx) { box.classList.toggle('open'); renderBallChoose(); return; }
   box.classList.remove('open');
   G.ballIdx = i; G.previewDirty = true; renderBallChoose();   // now, while the tapped button still has focus
   G.ballTagFull = false; G.ballTagT = 2; sfx.newBall?.();
