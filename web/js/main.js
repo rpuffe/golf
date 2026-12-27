@@ -12,6 +12,7 @@ import { buildOldTom, animateOldTom, buildScareFace, animateScareFace, oldTomAdd
 import { HOLES, TOTAL_PAR, resolveHole } from './holes.js';
 import { planHole, planFrom } from './oldtom.js';
 import * as W from './world.js';
+import { createGfx } from './gfx/world.js';
 import * as AUDIO from './audio.js';
 import { sfx, unlockAudio as unlockAudioOnly, setMuted, isMuted, setWindAmbience, flightSound, gooseSong, GOOSE_SONG_SECS, swingTone } from './audio.js';
 const setAmbience = l => AUDIO.setAmbience?.(l);
@@ -34,8 +35,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 
 // ============================================================ renderer
 const canvas = $('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });   // gfx/post.js smooths edges itself
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -43,7 +43,7 @@ renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 2600);
 camera.rotation.order = 'YXZ';
-const env = W.createSky(scene);
+const gfx = createGfx(renderer, scene, camera), env = gfx.env;
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
@@ -263,7 +263,7 @@ aimLine.renderOrder = 3; scene.add(aimLine);
 const READ_N = 30;
 const puttRead = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95, depthWrite: false }), READ_N);
 puttRead.renderOrder = 5; puttRead.visible = false; puttRead.frustumCulled = false; scene.add(puttRead);
-const cupMark = new THREE.Mesh(new THREE.RingGeometry(0.17, 0.24, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16 }));
+const cupMark = new THREE.Mesh(new THREE.RingGeometry(0.25, 0.31, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16 }));
 cupMark.renderOrder = 6; cupMark.visible = false; scene.add(cupMark);
 // while you pull back: where the putt will stop, coloured by the result (no text: it reads at a glance)
 const puttEnd = new THREE.Mesh(new THREE.RingGeometry(0.09, 0.15, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16 }));
@@ -280,7 +280,7 @@ function updatePuttRead() {
   if (cupMark.visible) {
     const pulse = 1 + 0.18 * Math.sin(performance.now() / 260);
     cupMark.position.set(G.cup.x, G.course.h(G.cup.x, G.cup.z) + 0.025, G.cup.z);
-    cupMark.scale.setScalar(pulse * Math.max(1, camera.position.distanceTo(cupMark.position) * 0.06));
+    cupMark.scale.setScalar(pulse * (G.powerUp?.cupR ?? CUP_R) / CUP_R * Math.max(1, camera.position.distanceTo(cupMark.position) * 0.06));
   }
   puttRead.visible = on;
   if (!on) { puttReadKey = ''; puttEnd.visible = false; cupMark.material.color.set(0xffffff); return; }
@@ -510,6 +510,7 @@ function startRound(startHole = 0) {
 function disposeGroup(g) {
   g.traverse(o => {
     if (o.geometry) o.geometry.dispose();
+    if (o.isInstancedMesh) o.dispose();
     if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.map?.dispose(); m.dispose(); });
   });
   scene.remove(g);
@@ -540,14 +541,11 @@ function loadHole(i) {
   G.course = course;
   G.cup = { x: h.pin[0], z: h.pin[1] };
   const g = new THREE.Group();
-  g.add(W.buildTerrainMesh(course), W.buildGreenMesh(course), W.buildWater(course));
   const trees = W.placeTrees(course, h);
-  G.treeMesh = W.buildTreeMeshes(trees); g.add(G.treeMesh);
+  ({ trees: G.treeMesh, light: G.light } = gfx.build(i, course, trees, g));
   G.colliders = prepColliders([...W.treeColliders(trees, course), ...extraColliders(course, h)]);
   G.flag = W.buildFlag(course, h.pin); g.add(G.flag);
   G.slope = W.buildSlopeArrows(course); G.slope.visible = false; g.add(G.slope);
-  const mid = { x: (h.tee[0] + h.pin[0]) / 2, z: (h.tee[1] + h.pin[1]) / 2 };
-  g.add(W.buildBackdrop(mid));
   // tee markers
   for (const dx of [-3.4, 3.4]) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffe9c0 }));
@@ -555,7 +553,6 @@ function loadHole(i) {
   }
   if (i === 0) g.add(buildGraveyard(course, h));
   scene.add(g); G.holeGroup = g;
-  G.light = env.apply(i);
   ballMesh.material.emissive.setHex(G.light?.night ? 0x334455 : 0x000000);
 
   // wind: per-run direction, per-hole strength
@@ -2971,7 +2968,7 @@ function miniPutt(L, mods, clubId) {
 }
 function setCupVisual(r) {
   const k = r / CUP_R;
-  for (const o of G.flag.children) if (o.geometry?.type === 'CircleGeometry' || o.geometry?.type === 'RingGeometry') o.scale.setScalar(k);
+  G.flag.userData.hole.scale.set(k, 1, k); gfx.setCup(r);
 }
 
 // ------------------------------------------------------------ between holes
@@ -4422,11 +4419,10 @@ function updateScare(dt) {
   const t = sc.t = (performance.now() - sc.t0) / 1000;   // wall clock: the timing is the scare
   const cupV = new THREE.Vector3(G.cup.x, G.course.h(G.cup.x, G.cup.z), G.cup.z);
   const wt = performance.now() / 1000;
-  if (!sc.dim0) { sc.dim0 = { sun: env.sun.intensity, hemi: env.hemi.intensity, far: scene.fog.far, cam: camera.position.clone() }; }
+  if (!sc.dim0) { sc.dim0 = { cam: camera.position.clone() }; }
   // the dimming and the fog, over the first 1.5 s
   const dim = smooth(clamp(t / 1.5, 0, 1));
-  env.sun.intensity = sc.dim0.sun * (1 - 0.75 * dim); env.hemi.intensity = sc.dim0.hemi * (1 - 0.55 * dim);
-  scene.fog.far = lerp(sc.dim0.far, 70, dim);
+  env.gloom(dim);
   for (const hb of [0.25, 0.85, 1.6]) if (t >= hb) sasqOnceScare('hb' + hb, () => sfx.heartbeat());
   if (t >= SCARE.whisper) sasqOnceScare('whisper', () => { if (!tomSay('fore', { force: true })) sfx.ghostLaugh?.(); });
   if (sc.gentle) {
@@ -4495,7 +4491,7 @@ function endScare() {
   const safe = fn => { try { fn(); } catch (e) { console.warn('endScare', e); } };
   safe(() => { tom.visible = false; setOldTomOpacity(tom, 1); scareFace.visible = false; });
   safe(() => { $('scareBlack').classList.remove('show'); $('scareFlash').classList.remove('show', 'blood'); });
-  safe(() => { if (sc?.dim0) { env.sun.intensity = sc.dim0.sun; env.hemi.intensity = sc.dim0.hemi; scene.fog.far = sc.dim0.far; } });
+  safe(() => env.gloom(0));
   document.body.classList.remove('scare');
   G.shake = 0; G.fovKick = 0;
   safe(() => setAmbience?.(1));
@@ -5829,14 +5825,8 @@ function frame() {
   fpsAcc += rawDt; fpsN++;
   if (fpsAcc > 1) {
     G.fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
-    // adaptive quality: step the resolution down while we're under ~45 fps
-    if (!document.hidden && G.mode !== 'title') {
-      G.slowSecs = G.fps < 45 ? (G.slowSecs ?? 0) + 1 : 0;
-      if (G.slowSecs >= 3 && renderer.getPixelRatio() > 0.75) {
-        renderer.setPixelRatio(Math.max(0.75, renderer.getPixelRatio() - 0.25)); resize(); G.slowSecs = 0;
-        if (renderer.getPixelRatio() <= 1) { renderer.shadowMap.type = THREE.PCFShadowMap; }
-      }
-    }
+    // adaptive quality: step the quality down while we're under ~45 fps
+    if (gfx.pace(document.hidden || rawDt > 1 || G.mode === 'title' ? null : G.fps)) resize();
   }
   if (G.course) {
     keyAim(dt);
@@ -5923,7 +5913,6 @@ function frame() {
     updatePreview();
     updateParticles(dt);
     W.waveFlag(G.flag, G.time, G.wind);
-    W.treeTime.value = G.time * (0.6 + Math.min(1.5, Math.hypot(G.wind.x, G.wind.z) / 5));
     G.flag.userData.beacon.material.opacity = G.scoped ? 0.05 : 0.18;
     const pinPos = new THREE.Vector3(G.cup.x, G.course.h(G.cup.x, G.cup.z) + 2.6, G.cup.z);
     const pd = camera.position.distanceTo(pinPos);
@@ -5962,7 +5951,7 @@ function frame() {
     }
     if (G.holeDef.spotlight === 'scare' && !G.scareDone && commentator.hysteria > 33) commentator.hysteria = 33;   // the graveyard hush
   }
-  renderer.render(scene, camera);
+  gfx.render(G.time * (0.6 + Math.min(1.5, Math.hypot(G.wind?.x ?? 0, G.wind?.z ?? 0) / 5)), ballMesh);
 }
 
 // ============================================================ multiplayer rooms
@@ -6388,6 +6377,7 @@ $('roomLeave').addEventListener('click', () => { leaveRoom(); $('roomCode').valu
 
 // ============================================================ automation hook (QA + fun council)
 window.golf = {
+  gfx,
   state() {
     const gp = G.ghost ? ghostMesh.position : null;
     return {
