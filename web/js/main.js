@@ -3351,7 +3351,7 @@ const tintHex = color => new THREE.Color(ROOM_COLORS[color % ROOM_COLORS.length]
 function makeAvatar() {
   const tint = G.room ? tintHex(G.room.myColor ?? 0) : undefined, key = `${charId()}|${tint}`;
   if (avatar?.userData.key === key) return;                    // the title card already made it
-  if (avatar) scene.remove(avatar);
+  if (avatar) { scene.remove(avatar); avatar.traverse(o => o.skeleton?.dispose()); }
   avatar = buildGolfer(charId(), tint); avatar.userData.key = key;
   const [sleeve, skin] = ARMS[charId()]; club.userData.dress(ROOM_SLEEVES.has(charId()) ? tint ?? sleeve : sleeve, skin);
   avatar.visible = false; scene.add(avatar);
@@ -3418,8 +3418,8 @@ function rivalAvatar(r) {
   if (!r.avatar || r.avatarId !== want) {
     if (r.avatar) scene.remove(r.avatar);
     r.avatar = buildGolfer(want, tintHex(r.color ?? 0)); r.avatarId = want; r.avatar.visible = false; r.avatarAt = null;
-    // see-through from the start, so fading to a ghost later needs no new shaders
-    r.avatar.traverse(o => { for (const m of o.material ? [o.material].flat() : []) m.transparent = m.forceSinglePass = true; });
+    // see-through from the start, so fading to a ghost later needs no new shaders; drawn before the other see-through things, so sparks in front still show
+    r.avatar.traverse(o => { if (o.material) o.renderOrder = -1; for (const m of o.material ? [o.material].flat() : []) m.transparent = m.forceSinglePass = true; });
     scene.add(r.avatar); gfx.warm(r.avatar);
   }
   return r.avatar;
@@ -5736,7 +5736,7 @@ function frame() {
     } else if (G.mode === 'address' || G.mode === 'wheel' || G.mode === 'title' || (spareSwing() && !G.shot)) updateAddressCam(dt);
     updateWheel(dt);
     updateIdleHint(dt);
-    if (!G.shot || G.shot.kind === 'shoo') { const b = G.tomGrab ? G.tomGrab.myLie : G.ball; ballMesh.position.set(b.x, b.y + (G.sasq?.mushroom ? 0.22 : 0), b.z); }
+    if (!G.shot || G.shot.kind === 'shoo') { const b = G.tomGrab ? G.tomGrab.myLie : G.ball; ballMesh.position.set(b.x, b.y + (G.sasq?.mushroom ? 0.3 : 0), b.z); }
     // camera shake
     if (G.shake > 0) {
       camera.position.x += (Math.random() - 0.5) * G.shake * 0.25;

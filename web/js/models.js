@@ -17,7 +17,7 @@ export function loadModels(names) {
   }));
 }
 async function download(name) {
-  const r = await fetch(`/models/${name}.bin`);
+  const r = await fetch(`/models/${name}.bin`, { signal: AbortSignal.timeout(45000) });
   if (!r.ok) throw new Error(`model ${name}: HTTP ${r.status}`);
   return new Response(r.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
 }
