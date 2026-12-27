@@ -99,7 +99,7 @@ export function createPicture(renderer, scene, camera, startTier) {
   const steps = [
     softer,
     () => { if (!tier.ao && !tier.rays) return false; tier.ao = 0; tier.rays = false; },
-    ground => { ground.near.userData.setSide(80); ground.far?.userData.setSide(0); tier.blades = 80; tier.farBlades = 0; },
+    ground => { ground?.near.userData.setSide(80); ground?.far?.userData.setSide(0); tier.blades = 80; tier.farBlades = 0; },
     () => { if (tier.samples <= 2) return false; tier.samples = 2; },
     () => { renderer.setPixelRatio(0.75); },
   ];

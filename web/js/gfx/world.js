@@ -10,13 +10,23 @@ import { placeScenery, buildScenery } from './scenery.js';
 import { createPicture } from './post.js';
 import { uni } from './shared.js';
 
+// How many quality steps this device had to give up, kept for a week so one bad
+// afternoon doesn't dull the game for good.
+const KEY = 'golf-gfx-steps', WEEK = 7 * 864e5;
+function recall() {
+  if (new URLSearchParams(location.search).has('gfx')) return 0;
+  try { const { n, t } = JSON.parse(localStorage.getItem(KEY)); return Date.now() - t < WEEK ? n : 0; } catch { return 0; }
+}
+function remember(n) { try { localStorage.setItem(KEY, JSON.stringify({ n, t: Date.now() })); } catch { /* private window */ } }
+
 export function createGfx(renderer, scene, camera) {
   const tier = { ...pickTier(renderer) };
   renderer.setPixelRatio(Math.min(devicePixelRatio, tier.dpr));
   const env = createSky(scene, renderer, tier), picture = createPicture(renderer, scene, camera, tier);
-  let ground = null, trees = null;
+  let ground = null, trees = null, dropped = 0;
+  for (const n = recall(); dropped < n && picture.degrade(null);) dropped++;
   return {
-    env, tier: picture.tier,
+    env, scene, tier: picture.tier,
     // Adds hole i's land, water, woods and horizon to group; returns { trees, light }.
     build(i, course, placed, group) {
       const light = env.apply(i);
@@ -33,6 +43,27 @@ export function createGfx(renderer, scene, camera) {
       trees?.userData.update(camera);
       picture.render();
     },
-    degrade: () => picture.degrade(ground.userData),
+    setCup(r) { uni.uCup.value.z = r; },   // a power-up widened the hole
+    // The game is running slow: drop some quality, and start there next time.
+    degrade() {
+      if (!picture.degrade(ground.userData)) return false;
+      remember(++dropped); return true;
+    },
+    // What a frame costs, for tools/look: the card's own clock, then the
+    // processor's, then how much was drawn.
+    async bench(frames = 40) {
+      const gl = renderer.getContext(), timer = gl.getExtension('EXT_disjoint_timer_query_webgl2'), gpu = [], cpu = [], info = renderer.info;
+      for (let i = 0; i < frames; i++) {
+        const q = timer && gl.createQuery(), t = performance.now();
+        if (q) gl.beginQuery(timer.TIME_ELAPSED_EXT, q);
+        picture.render();
+        if (q) gl.endQuery(timer.TIME_ELAPSED_EXT);
+        cpu.push(performance.now() - t);
+        for (let k = 0; q && k < 50; k++) { await new Promise(r => setTimeout(r, 1)); if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) { gpu.push(gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6); break; } }
+      }
+      const mid = a => a.length ? a.sort((x, y) => x - y)[a.length >> 1].toFixed(2) : 'n/a';
+      info.autoReset = false; info.reset(); picture.render(); info.autoReset = true;
+      return `${picture.tier().name}: card ${mid(gpu)} ms, processor ${mid(cpu)} ms, ${(info.render.triangles / 1e6).toFixed(2)}M triangles, ${info.render.calls} draws`;
+    },
   };
 }

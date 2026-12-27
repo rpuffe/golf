@@ -263,7 +263,7 @@ aimLine.renderOrder = 3; scene.add(aimLine);
 const READ_N = 30;
 const puttRead = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95, depthWrite: false }), READ_N);
 puttRead.renderOrder = 5; puttRead.visible = false; puttRead.frustumCulled = false; scene.add(puttRead);
-const cupMark = new THREE.Mesh(new THREE.RingGeometry(0.17, 0.24, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16 }));
+const cupMark = new THREE.Mesh(new THREE.RingGeometry(0.25, 0.31, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16 }));
 cupMark.renderOrder = 6; cupMark.visible = false; scene.add(cupMark);
 // while you pull back: where the putt will stop, coloured by the result (no text: it reads at a glance)
 const puttEnd = new THREE.Mesh(new THREE.RingGeometry(0.09, 0.15, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -16 }));
@@ -280,7 +280,7 @@ function updatePuttRead() {
   if (cupMark.visible) {
     const pulse = 1 + 0.18 * Math.sin(performance.now() / 260);
     cupMark.position.set(G.cup.x, G.course.h(G.cup.x, G.cup.z) + 0.025, G.cup.z);
-    cupMark.scale.setScalar(pulse * Math.max(1, camera.position.distanceTo(cupMark.position) * 0.06));
+    cupMark.scale.setScalar(pulse * (G.powerUp?.cupR ?? CUP_R) / CUP_R * Math.max(1, camera.position.distanceTo(cupMark.position) * 0.06));
   }
   puttRead.visible = on;
   if (!on) { puttReadKey = ''; puttEnd.visible = false; cupMark.material.color.set(0xffffff); return; }
@@ -2967,7 +2967,7 @@ function miniPutt(L, mods, clubId) {
 }
 function setCupVisual(r) {
   const k = r / CUP_R;
-  for (const o of G.flag.children) if (o.geometry?.type === 'CircleGeometry' || o.geometry?.type === 'RingGeometry') o.scale.setScalar(k);
+  G.flag.userData.hole.scale.set(k, 1, k); gfx.setCup(r);
 }
 
 // ------------------------------------------------------------ between holes
@@ -6379,6 +6379,7 @@ $('roomLeave').addEventListener('click', () => { leaveRoom(); $('roomCode').valu
 
 // ============================================================ automation hook (QA + fun council)
 window.golf = {
+  gfx,
   state() {
     const gp = G.ghost ? ghostMesh.position : null;
     return {

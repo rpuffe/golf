@@ -210,7 +210,8 @@ scripts.
 | `js/geese.js` | goose breeds (Embden, Toulouse, Canada), the Sasquack and the boss's crown |
 | `js/golfers.js` | the five player golfers: one shared rig and animator (idle, run, swing, cheer, sulk) plus title-card portraits |
 | `js/trees.js` | tree and tombstone placement, plus their colliders (shared with Old Tom's planner) |
-| `js/terrain.js`, `js/world.js` | meshes: terrain, water, trees, sky, flag, green-reading chevrons, graveyard, goose, club, fishing rod |
+| `js/gfx/` | the world renderer: turf and grass, water, trees, horizon, sky and light, film grade, quality tiers (`?gfx=high`, `medium` or `low` forces one) |
+| `js/world.js` | props: flag and cup, green-reading chevrons, graveyard, goose, windmill, crazy golf, club, fishing rod |
 | `js/audio.js` | the WebAudio synth, with a distinct sound for each outcome |
 | `js/commentator.js` | captioned commentary in three hysteria tiers; plays the pre-generated clip for a line, else falls back to speechSynthesis |
 | `js/voice.js` | the rules shared by the game and the generator for turning a caption into its spoken text and clip key |

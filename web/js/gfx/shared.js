@@ -80,7 +80,7 @@ export const HAZE = `
 uniform vec4 uHazeSun; uniform vec3 uHazeGlow;
 vec3 haze(vec3 c, vec3 rel, vec3 fogC, float near, float far, float y){
   float L=length(rel); vec3 v=rel/max(L,.001);
-  float k=1.-exp(-max(0.,L-near)/far*exp(-max(0.,y)*.012));
+  float k=1.-exp(-max(0.,L-near-max(0.,-rel.y)*1.6)/far*exp(-max(0.,y)*.012));   // looking down from above, there is less of it
   return mix(c, fogC+uHazeGlow*pow(max(dot(v,uHazeSun.xyz),0.),5.), k*uHazeSun.w);
 }`;
 const chunk = THREE.ShaderChunk;

@@ -12,13 +12,14 @@ export function buildFlag(course, pin) {
   const g = new THREE.Group();
   const y = course.h(pin[0], pin[1]);
   g.position.set(pin[0], y, pin[1]);
-  // a real hole (gfx/ground.js cuts the turf away): a white liner over a dark floor
-  const liner = new THREE.Mesh(new THREE.CylinderGeometry(CUP_R, CUP_R, 0.3, 40, 1, true), new THREE.MeshStandardMaterial({ color: 0xd9d6c8, roughness: 0.7, side: THREE.BackSide }));
-  liner.position.y = -0.135; liner.receiveShadow = true;
-  const cup = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 32), new THREE.MeshStandardMaterial({ color: 0x14170f, roughness: 1 }));
-  cup.rotation.x = -Math.PI / 2; cup.position.y = -0.28; cup.receiveShadow = true;
-  const rim = new THREE.Mesh(new THREE.RingGeometry(CUP_R - 0.004, CUP_R + 0.022, 48), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, emissive: 0x55534a, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 }));
-  rim.rotation.x = -Math.PI / 2; rim.position.y = 0.018; rim.renderOrder = 4;
+  // a real hole (gfx/ground.js cuts the turf away): a pale lip falling into the dark
+  const hole = new THREE.Group(), liner = new THREE.CylinderGeometry(CUP_R, CUP_R, 0.3, 40, 6, true), tone = [];
+  for (let i = 0; i < liner.attributes.position.count; i++) { const k = Math.max(0.015, ((liner.attributes.position.getY(i) + 0.15) / 0.3) ** 3 * 0.75); tone.push(k, k, k * 0.92); }
+  liner.setAttribute('color', new THREE.Float32BufferAttribute(tone, 3)); liner.translate(0, -0.135, 0);
+  const cup = new THREE.Mesh(new THREE.CircleGeometry(CUP_R, 32).rotateX(-Math.PI / 2).translate(0, -0.28, 0), new THREE.MeshBasicMaterial({ color: 0x050604 }));
+  const rim = new THREE.Mesh(new THREE.RingGeometry(CUP_R - 0.004, CUP_R + 0.022, 48).rotateX(-Math.PI / 2).translate(0, 0.018, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, emissive: 0x55534a, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 }));
+  rim.renderOrder = 4;
+  hole.add(new THREE.Mesh(liner, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.BackSide })), cup, rim);
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.6, 6), new THREE.MeshStandardMaterial({ color: 0xf2efe6 }));
   pole.position.y = 1.3; pole.castShadow = true;
   const clothGeo = new THREE.PlaneGeometry(0.9, 0.55, 10, 4); clothGeo.translate(0.45, 0, 0);
@@ -29,8 +30,8 @@ export function buildFlag(course, pin) {
   const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 40, 6, 1, true),
     new THREE.MeshBasicMaterial({ color: 0xfff1b0, transparent: true, opacity: 0.18, depthWrite: false }));
   beacon.position.y = 22;
-  g.add(liner, cup, rim, pole, cloth, beacon);
-  g.userData = { cloth, beacon };
+  g.add(hole, pole, cloth, beacon);
+  g.userData = { cloth, beacon, hole };
   return g;
 }
 export function waveFlag(flag, t, wind) {

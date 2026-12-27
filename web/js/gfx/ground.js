@@ -7,7 +7,7 @@ import { fbm } from '../course.js';
 import { CUP_R } from '../physics.js';
 import { uni, rgb } from './shared.js';
 
-const PAD = 70, CELL = 0.5, TILE = 64;   // metres past the bounds; the physics grid; cells per tile
+const PAD = 70, CELL = 0.5, TILE = 128;   // metres past the bounds; the physics grid; cells per tile
 const SPAN = 4;                          // surface distances are stored for +-4 m round each edge
 
 const PAL = {
@@ -77,7 +77,7 @@ function survey(course, trees, sunDir) {
   return { X, Z, nx, nz, H, F, S, height, course };
 }
 
-// One mesh per 32 m tile: the physics grid where the ball is read closely, half
+// One mesh per 64 m tile: the physics grid where the ball is read closely, half
 // that on open rough, a quarter past the bounds. Skirts hide the joins.
 function tiles(s, mat) {
   const group = new THREE.Group(), index = {}, { X, Z, nx, nz, H, F } = s;
@@ -161,7 +161,7 @@ function groundMaterial(mini) {
       vec4 n1=texture2D(uN,vW.xz*.013), n2=texture2D(uN,vW.xz*.11), n3=texture2D(uN,vW.xz*.9);
       float far=smoothstep(8.,60.,distance(vW,uCam)), sk=${mini ? '0.' : 'smoothstep(-.05,.05,e.b+(n2.b-.5)*.3)'}, ff=smoothstep(-.13,.13,e.r);
       vec3 gc=turf(vW.xz,e,n1,n2);
-      gc*=mix(mix(mix(.7,${mini ? '1.' : '.88'},ff),1.,smoothstep(.1,.9,n3.a*.75+n3.b*.25)),.95,max(far*.7,sk));
+      gc*=mix(mix(mix(.78,${mini ? '1.' : '.88'},ff),1.,smoothstep(.1,.9,n3.a*.75+n3.b*.25)),.95,max(far*.7,sk));
       vec2 sd=abs(vW.xz-uShadowAt); gc*=mix(vec3(1.),vec3(.40,.46,.62),(1.-texture2D(uS,guv).r)*smoothstep(48.,66.,max(sd.x,sd.y)));
       diffuseColor.rgb=gc*f4.a;`)
       .replace('#include <normal_fragment_maps>', `
@@ -201,7 +201,7 @@ function blades(N, gap, far, mini) {
       float rim=length(gp-mid)/(span*.5); bh*=1.-smoothstep(.72,1.,rim); ${far ? 'bh*=smoothstep(5.,9.,dist)*(1.-fr*.95);' : ''}
       float hx=texture2D(uH,gUV(gp+vec2(.8,0.))).r-hh, hz=texture2D(uH,gUV(gp+vec2(0.,.8))).r-hh;
       vec3 objectNormal=normalize(normalize(vec3(-hx,.8,-hz))+vec3(cos(r.w*6.28),0.,sin(r.w*6.28))*.18);
-      vY=position.y; vC=turf(gp,e,n1,n2)*f4.a*mix(mix(.62,.86,fr),mix(1.22,1.08,fr),vY)*(1.+(.3*r.z-.15)*(1.-fr*.6));
+      vY=position.y; vC=turf(gp,e,n1,n2)*f4.a*mix(mix(.72,.86,fr),mix(1.25,1.08,fr),vY)*(1.+(.3*r.z-.15)*(1.-fr*.6));
       float bloom=step(.985,r.w)*(1.-fr)*step(.55,n1.g)*step(.4,vY);                     // wild flowers
       vC=mix(vC,mix(vec3(1.,.95,.85),mix(vec3(1.,.72,.1),vec3(.95,.35,.5),step(.6,r.x)),step(.35,r.x))*.95,bloom);`)
       .replace('#include <begin_vertex>', `
