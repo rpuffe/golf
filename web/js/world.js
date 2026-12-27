@@ -204,7 +204,11 @@ export function buildClub() {
   const heads = {};
   for (const id of ['driver', 'wood', 'iron', 'wedge', 'putter']) { heads[id] = new THREE.Group(); g.add(heads[id]); }
   g.userData.heads = heads;
-  const metal = surface(0xffffff, { rough: 0.26, metal: 0.55, fuzz: 0.1 }), skin = surface(0xffffff, { rough: 0.8, fuzz: 0.35, bump: 0.05, grain: 900 });
+  const metal = surface(0xffffff, { rough: 0.26, metal: 0.55, fuzz: 0.1 }), skin = surface(0xffffff, { rough: 0.8, fuzz: 0.35, bump: 0.05, grain: 900,
+    pattern: 'float zone = vTint.b / max(vTint.r, 0.001); col = zone < 0.14 ? uSleeve : zone < 0.5 ? uSkin : col;' });   // baked orange = sleeve, tan = skin
+  const cloth = { uSleeve: { value: new THREE.Color(0xf08a2c) }, uSkin: { value: new THREE.Color(0xd19a72) } }, compile = skin.onBeforeCompile;
+  skin.onBeforeCompile = (sh, r) => { compile.call(skin, sh, r); Object.assign(sh.uniforms, cloth); sh.fragmentShader = 'uniform vec3 uSleeve, uSkin;\n' + sh.fragmentShader; };
+  g.userData.dress = (sleeve, bare) => { cloth.uSleeve.value.set(sleeve); cloth.uSkin.value.set(bare); };   // wear your golfer's colours
   loadModels(['clubs']).then(() => {
     for (const p of model('clubs').parts) { const m = new THREE.Mesh(p.geos[0], p.mat === 'metal' ? metal : skin); m.castShadow = m.receiveShadow = true; (heads[p.name] ?? g).add(m); }
   }).catch(e => console.warn('club model', e));

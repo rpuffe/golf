@@ -246,7 +246,7 @@ export function buildCrazyGolf(course, h) {
     c.font = '900 41px Georgia, serif'; c.fillText('CRAZY GOLF', 128, 108, 236);
     c.font = 'bold 24px Georgia, serif'; c.fillText(`· ${deck} ·`, 128, 150, 220);
   } }]);
-  const sx = h.tee[0] - 3.2, sz = h.tee[1] - 1, w = 2.7, sh = 1.1;
+  const sx = h.tee[0] - 4.4, sz = h.tee[1] + 0.5, w = 2.7, sh = 1.1;
   k.within(place([sx, course.h(sx, sz), sz], [0, 0.5, 0]), () => {
     const o = arch(w, sh, 0.34, 14); k.add('paint', 0x4a1a6e, slab(o, 0.09, 0.015, [0, sh * 0.42]), { at: [0, 1.45, 0], uv: [uv[0][0], uv[0][1] + uv[0][3] * 0.31, uv[0][2], uv[0][3] * 0.4], glow: 0.1 });
     const rim = [...o, o[0]].map(p => [p[0] * 1.02, 1.45 + p[1], 0]); k.add('wood', 0xc9402c, beam(rim, rim.map(() => [0, 0, 1]), 0.11, 0.16));

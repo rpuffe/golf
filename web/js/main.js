@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { buildCourse } from './course.js';
 import { simulate, launch, frameAt, prepColliders, puttPower, puttMetres, windmillAngle, auraGrowth, CLUBS, CLUB_ORDER, R, CUP_R, FPS } from './physics.js';
 import { extraColliders, placeTombs } from './trees.js';
-import { GOLFERS, buildGolfer, animateGolfer, golferAddress, buildGolferPortrait, GOLFER_IMPACT } from './golfers.js';
+import { GOLFERS, ARMS, buildGolfer, animateGolfer, golferAddress, buildGolferPortrait, GOLFER_IMPACT } from './golfers.js';
 import { buildGooseBreed, buildBossCrown, animateBossCrown } from './geese.js';
 import { buildMonsterGoose, animateMonsterGoose, MONSTER_GRAB_PICK, MONSTER_THROW_RELEASE } from './sasquack.js';
 import { buildOldTom, animateOldTom, buildScareFace, animateScareFace, oldTomAddress, setOldTomOpacity, SWING_IMPACT } from './characters.js';
@@ -3352,6 +3352,7 @@ function makeAvatar() {
   if (avatar) scene.remove(avatar);
   avatar = buildGolfer(charId(), G.room ? tintHex(G.room.myColor ?? 0) : undefined);
   scene.add(avatar); warmUp(avatar);
+  club.userData.dress(...ARMS[charId()]);
 }
 // Build a character's shaders while nobody is looking, so its first appearance doesn't freeze the game.
 function warmUp(a) { a.visible = true; renderer.compile(a, camera, scene); a.visible = false; }
