@@ -15,6 +15,12 @@
 
 <div id="labels" aria-hidden="true"></div>
 
+<!-- up from the first byte until the game can take a click, and again while each hole is built -->
+<div id="loading" role="status">
+  <div class="roll" aria-hidden="true"><i></i></div>
+  <small id="loadSmall">Golden Hour Golf</small><b id="loadName">Mowing the greens…</b>
+</div>
+
 <div id="hud" class="hidden">
   <div id="crosshair"></div>
   <div id="ovLbl" aria-live="polite"></div>
@@ -30,10 +36,8 @@
       <div id="windSpeed">0 m/s</div>
     </div>
     <div id="iconBtns">
-      <button id="muteBtn" title="Sound (M)" aria-label="Toggle sound"><i data-ic="sound"></i></button>
-      <button id="voiceBtn" title="Commentator voice (V)" aria-label="Toggle commentator voice"><i data-ic="mic"></i></button>
-      <button id="ovBtn" title="Overview (O)" aria-label="Overview of the shot"><i data-ic="map"></i><span class="k" aria-hidden="true"></span></button>
-      <button id="helpBtn" title="Controls (H)" aria-label="Show controls"><i data-ic="help"></i></button>
+      <button id="ovBtn" title="Overview (O)" aria-label="Overview of the shot"><i data-ic="map"></i></button>
+      <button id="helpBtn" title="Menu (H)" aria-label="Menu: controls and sound"><i data-ic="menu"></i></button>
     </div>
   </div>
   <div id="hint" class="panel"></div>
@@ -150,10 +154,15 @@
       <div class="pickLbl">Pick your golfer</div>
       <div id="charPick" role="group" aria-label="Pick a golfer"></div>
       <div id="charBlurb"></div>
-      <div class="pickLbl">Pick your four balls</div>
-      <div id="ballPick" role="group" aria-label="Pick four balls"></div>
+      <button id="ballLine" type="button"></button>
       <button id="play" class="go">Tee off <i data-ic="flag"></i></button>
       <button class="alt tback" type="button" data-back="">‹ Back</button>
+    </div>
+    <div class="tstep hidden" data-step="balls">
+      <div class="pickLbl">Pack four balls</div>
+      <div id="ballPick" role="group" aria-label="Pack four balls"></div>
+      <button id="ballsDone" class="go" type="button">Done</button>
+      <button class="alt tback" type="button" data-back="pick">‹ Back</button>
     </div>
     <div class="tstep hidden" data-step="lobby">
       <div id="roomLobby">
@@ -177,7 +186,7 @@
 <div id="end" class="overlay hidden"><div class="card" id="endBody"></div></div>
 <div id="help" class="overlay hidden">
   <div class="card">
-    <h2>Controls</h2>
+    <h2>Menu</h2>
     <table class="sc" style="text-align:left"><tbody id="helpRows">
       <tr><td><b>Aim</b></td><td>Drag sideways. Or A / D.</td></tr>
       <tr><td><b>Swing</b></td><td>Drag down, flick up.</td></tr>
@@ -188,8 +197,7 @@
       <tr><td><b>Zoom</b></td><td>Hold right-click or Z.</td></tr>
       <tr><td><b>Sound</b></td><td>M mutes. V mutes the voice.</td></tr>
     </tbody></table>
-    <div class="how">Geese steal balls. Water drowns them.</div>
-    <div class="toggles"><label><input type="checkbox" id="noScare">Scares off</label><label><input type="checkbox" id="muteReact">Mute reactions</label></div>
+    <div class="toggles"><label><input type="checkbox" id="muteBtn">Sound</label><label><input type="checkbox" id="voiceBtn">Commentator</label><label><input type="checkbox" id="noScare">No scares</label><label><input type="checkbox" id="muteReact">Mute reactions</label></div>
     <button class="go" id="helpClose">Back to golf</button>
   </div>
 </div>
