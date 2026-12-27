@@ -1,11 +1,17 @@
-// Things that stand on the course: flag, graveyard, goose, ball, club and prop
-// meshes. The land, sky and trees are in gfx/. Everything is procedural
+// What you play with: flag, slope arrows, ball, club and rod. The things that
+// stand on the course are in gfx/props.js, the land, sky and trees in gfx/. Everything is procedural
 // geometry: no asset files.
 
 import * as THREE from 'three';
-import { mulberry32, placeTrees, treeColliders, miniRails } from './trees.js';
+import { mulberry32, placeTrees, treeColliders } from './trees.js';
 export { mulberry32, placeTrees, treeColliders };
 import { R, CUP_R } from './physics.js';
+import { uni } from './gfx/shared.js';
+import { Kit, box, turned, ball, tube } from './gfx/kit.js';
+import { glowTexture } from './gfx/effects.js';
+import { loadModels, model, surface } from './models.js';
+export * from './gfx/props.js';
+export * from './gfx/effects.js';
 
 // ---------------------------------------------------------- flag + cup
 export function buildFlag(course, pin) {
@@ -20,19 +26,50 @@ export function buildFlag(course, pin) {
   const rim = new THREE.Mesh(new THREE.RingGeometry(CUP_R - 0.004, CUP_R + 0.022, 48).rotateX(-Math.PI / 2).translate(0, 0.018, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, emissive: 0x55534a, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 }));
   rim.renderOrder = 4;
   hole.add(new THREE.Mesh(liner, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, side: THREE.BackSide })), cup, rim);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.6, 6), new THREE.MeshStandardMaterial({ color: 0xf2efe6 }));
-  pole.position.y = 1.3; pole.castShadow = true;
-  const clothGeo = new THREE.PlaneGeometry(0.9, 0.55, 10, 4); clothGeo.translate(0.45, 0, 0);
-  const cloth = new THREE.Mesh(clothGeo, new THREE.MeshStandardMaterial({ color: 0xff3b4e, side: THREE.DoubleSide, roughness: 0.8 }));
+  const k = new Kit(3);
+  k.add('paint', 0xf7f0e0, turned([[0.022, 0], [0.022, 2.56]], 10));
+  for (const y of [0.32, 0.62, 0.92]) k.add('paint', 0xd8322a, turned([[0.0228, y], [0.0228, y + 0.15]], 10));
+  k.add('brass', 0xd9a441, turned([[0.024, 2.55], [0.034, 2.56], [0.02, 2.585], [0.036, 2.615], [0.036, 2.64], [0.012, 2.675]], 12));
+  for (const y of [2.08, 2.54]) k.add('brass', 0xd9a441, turned([[0.03, y], [0.03, y + 0.02]], 10));
+  const pole = k.mesh();
+  const clothGeo = new THREE.PlaneGeometry(0.9, 0.55, 18, 8); clothGeo.translate(0.45, 0, 0);
+  // a swallowtail: the fly edge is notched towards its middle
+  const at = clothGeo.attributes.position;
+  for (let i = 0; i < at.count; i++) at.setX(i, at.getX(i) * (1 - 0.24 * (1 - Math.abs(at.getY(i)) / 0.275)));
+  const cloth = new THREE.Mesh(clothGeo, flagCloth());
   cloth.position.y = 2.32; cloth.castShadow = true;
   cloth.userData.base = clothGeo.attributes.position.array.slice();
-  // a tall beacon so the pin reads from the tee
-  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 40, 6, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xfff1b0, transparent: true, opacity: 0.18, depthWrite: false }));
+  // a tall beacon so the pin reads from the tee: soft at the foot, gone at the top
+  const shaft = new THREE.CylinderGeometry(0.05, 0.05, 40, 8, 10, true), fade = [];
+  for (let i = 0; i < shaft.attributes.position.count; i++) { const h = (shaft.attributes.position.getY(i) + 20) / 40; fade.push(1.3, 1.2, 1, Math.min(1, h * 9) * (1 - h) ** 1.2 * 1.5); }
+  shaft.setAttribute('color', new THREE.Float32BufferAttribute(fade, 4));
+  const beacon = new THREE.Mesh(shaft, new THREE.MeshBasicMaterial({ color: 0xfff1b0, vertexColors: true, transparent: true, opacity: 0.18, depthWrite: false }));
   beacon.position.y = 22;
   g.add(hole, pole, cloth, beacon);
   g.userData = { cloth, beacon, hole };
   return g;
+}
+// Red cloth with a rising sun on it; the low sun shines through from behind.
+let flagTex = null;
+function flagCloth() {
+  if (!flagTex) {
+    const c = document.createElement('canvas'), W = c.width = 512, H = c.height = 312, x = c.getContext('2d');
+    x.fillStyle = '#e8182c'; x.fillRect(0, 0, W, H);
+    x.translate(205, H / 2 + 34); x.fillStyle = '#ffd76a';
+    x.beginPath(); x.arc(0, 0, 50, Math.PI, 0); x.fill();
+    for (let i = 0; i <= 8; i++) { const a = Math.PI + i / 8 * Math.PI, w = 0.07; x.beginPath(); x.moveTo(Math.cos(a - w) * 62, Math.sin(a - w) * 62); x.lineTo(Math.cos(a) * (i % 2 ? 88 : 106), Math.sin(a) * (i % 2 ? 88 : 106)); x.lineTo(Math.cos(a + w) * 62, Math.sin(a + w) * 62); x.fill(); }
+    x.fillRect(-104, 10, 208, 9); x.fillRect(-74, 28, 148, 7);
+    x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#fff0d0'; x.fillRect(0, 0, 20, H);
+    x.strokeStyle = 'rgba(255,225,190,0.55)'; x.lineWidth = 3; x.setLineDash([10, 7]); for (const y of [14, H - 14]) { x.beginPath(); x.moveTo(20, y); x.lineTo(W, y); x.stroke(); }
+    flagTex = new THREE.CanvasTexture(c); flagTex.colorSpace = THREE.SRGBColorSpace; flagTex.anisotropy = 8;
+  }
+  const m = new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: 0.85 });
+  m.onBeforeCompile = s => {
+    s.uniforms.uSun = uni.uSun; s.uniforms.uSunC = uni.uSunC; s.uniforms.uSunI = uni.uSunI;
+    s.fragmentShader = 'uniform vec3 uSun, uSunC; uniform float uSunI;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>',
+      'totalEmissiveRadiance += diffuseColor.rgb * (0.16 + uSunC * uSunI * 0.16 * max(0.0, dot(-normal, (viewMatrix * vec4(uSun, 0.0)).xyz)));');
+  };
+  return m;
 }
 export function waveFlag(flag, t, wind) {
   const cloth = flag.userData.cloth;
@@ -42,7 +79,7 @@ export function waveFlag(flag, t, wind) {
   for (let i = 0; i < pos.count; i++) {
     const bx = base[i * 3], by = base[i * 3 + 1];
     const k = bx / 0.9;
-    pos.setZ(i, Math.sin(t * (4 + ws) - bx * 7) * 0.09 * k * (0.4 + ws * 0.12));
+    pos.setZ(i, (Math.sin(t * (4 + ws) - bx * 7) + 0.35 * Math.sin(t * (6.3 + ws) - bx * 13 + by * 6)) * 0.09 * k * (0.4 + ws * 0.12));
     pos.setY(i, by - k * k * Math.max(0, 0.25 - ws * 0.03));
   }
   pos.needsUpdate = true;
@@ -63,10 +100,15 @@ export function buildSlopeArrows(course) {
     if (sl < 0.004) continue;
     pts.push({ x, z, y: course.h(x, z) + 0.03, ang: Math.atan2(n.x, n.z), s: Math.min(1, sl * 25) });
   }
-  const shape = new THREE.Shape();
-  shape.moveTo(-0.22, -0.1); shape.lineTo(0, 0.14); shape.lineTo(0.22, -0.1); shape.lineTo(0.12, -0.1); shape.lineTo(0, 0.03); shape.lineTo(-0.12, -0.1);
-  const geo = new THREE.ShapeGeometry(shape); geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthWrite: false });
+  // a soft chevron, bright at the tip and fading along its arms
+  const P = [], C = [], I = [], n2 = 12;
+  for (let i = 0; i <= n2; i++) {
+    const u = i / n2 * 2 - 1, x = u * 0.22, bend = 0.17 - 0.27 * Math.sqrt(u * u + 0.012), w = 0.062 * (1 - 0.35 * Math.abs(u)), a = (1 - Math.abs(u) ** 4);
+    for (const [e, q] of [[-1.7, 0], [-0.7, 1], [0.7, 1], [1.7, 0]]) { P.push(x, bend + e * w, 0); C.push(1.6, 1.42, 1.0, a * q); }
+    if (i) for (let j = 0; j < 3; j++) { const k = i * 4 + j; I.push(k - 4, k, k - 3, k - 3, k, k + 1); }
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 4)); geo.setIndex(I); geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.3, depthWrite: false });
   const im = new THREE.InstancedMesh(geo, mat, Math.max(1, pts.length));
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   pts.forEach((a, i) => { q.setFromAxisAngle(up, a.ang + Math.PI); m.compose(p.set(a.x, a.y, a.z), q, sc.setScalar(0.3 + a.s * 0.45)); im.setMatrixAt(i, m); });
@@ -75,7 +117,6 @@ export function buildSlopeArrows(course) {
   return im;
 }
 
-// ------------------------------------------------------------ graveyard
 function textTexture(lines, w = 256, h = 256, { bg = '#9a9a92', fg = '#2a2a28', font = 'bold 34px Georgia, serif' } = {}) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d');
@@ -89,31 +130,35 @@ function textTexture(lines, w = 256, h = 256, { bg = '#9a9a92', fg = '#2a2a28', 
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-export function buildTombstone(lines, big = false) {
-  const g = new THREE.Group();
-  const w = big ? 0.9 : 0.5, h = big ? 1.2 : 0.62, d = 0.14;
-  const stone = new THREE.MeshStandardMaterial({ color: 0x8d8c86, roughness: 1 });
-  const face = new THREE.MeshStandardMaterial({ map: textTexture(lines), roughness: 1 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [stone, stone, stone, stone, face, stone]);
-  body.position.y = h / 2;
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, d, 16, 1, false, 0, Math.PI), stone);
-  top.rotation.z = Math.PI / 2; top.rotation.y = Math.PI / 2; top.position.y = h;
-  body.castShadow = top.castShadow = true;
-  g.add(body, top);
-  g.rotation.z = (Math.random() - 0.5) * 0.12;
-  return g;
-}
 
 // World labels are HTML tags placed by labels.js.
 import { buildLabel } from './labels.js';
 export { buildLabel };
 
 // ------------------------------------------------------------- balls
+// One sphere for every ball in the world, with dimples as a bump map.
+let ballGeo = null, dimples = null;
+function dimpleMap() {
+  const W = 512, H = 256, d = new Uint8Array(W * H).fill(255), N = 150, rad = 0.135;
+  for (let i = 0; i < N; i++) {
+    const y = 1 - 2 * (i + 0.5) / N, s = Math.sqrt(1 - y * y), a = i * 2.399963, c = [Math.cos(a) * s, y, Math.sin(a) * s], v = Math.acos(y) / Math.PI * H, reach = Math.ceil(rad / Math.PI * H) + 1;
+    for (let j = Math.max(0, Math.floor(v - reach)); j < Math.min(H, v + reach); j++) {
+      const t = (j + 0.5) / H * Math.PI, sy = Math.sin(t), cy = Math.cos(t);
+      for (let k = 0; k < W; k++) {                                       // the same mapping SphereGeometry's uvs use
+        const p = (k + 0.5) / W * Math.PI * 2, q = -Math.cos(p) * sy * c[0] + cy * c[1] + Math.sin(p) * sy * c[2]; if (q < 0.985) continue;
+        const e = Math.acos(Math.min(1, q)) / rad; if (e < 1) d[(H - 1 - j) * W + k] = Math.min(d[(H - 1 - j) * W + k], 255 * (0.15 + 0.85 * e * e * (3 - 2 * e)));
+      }
+    }
+  }
+  const t = new THREE.DataTexture(d, W, H, THREE.RedFormat); t.wrapS = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  return t;
+}
 export function buildBall(color = 0xffffff, ghost = false) {
+  ballGeo ??= new THREE.SphereGeometry(R, 32, 22);
   const mat = ghost
     ? new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false })
-    : new THREE.MeshStandardMaterial({ color, roughness: 0.35 });
-  const m = new THREE.Mesh(new THREE.SphereGeometry(R, 18, 14), mat);
+    : new THREE.MeshPhysicalMaterial({ color, roughness: 0.42, clearcoat: 0.7, clearcoatRoughness: 0.18, bumpMap: dimples ??= dimpleMap(), bumpScale: 1.1 });
+  const m = new THREE.Mesh(ballGeo, mat);
   m.castShadow = !ghost;
   if (ghost) {
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -122,56 +167,64 @@ export function buildBall(color = 0xffffff, ghost = false) {
   }
   return m;
 }
-let _glow = null;
-export function glowTexture() {
-  if (_glow) return _glow;
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const x = c.getContext('2d');
-  const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.3, 'rgba(255,255,255,0.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
-  _glow = new THREE.CanvasTexture(c);
-  return _glow;
+// Googly eyes and a small smile, three draws. Each child is an eye that holds
+// its pupil in userData.pupil; main.js moves the pupils.
+export function buildBallEyes() {
+  const g = new THREE.Group(), face = new Kit(1), INK = 0x1a1420, flat = { vary: 0, keep: true };
+  const eyes = [-1, 1].map(s => {
+    const e = s < 0 ? new THREE.Mesh() : new THREE.Object3D(); e.position.set(s * R * 0.4, R * 0.42, R * 0.7); g.add(e);
+    const k = new Kit(1);
+    k.add('gloss', 0x2f7f9c, ball(R * 0.25, 16), { ...flat, scale: [1, 1, 0.52], glow: 0.35 }).add('gloss', INK, ball(R * 0.18, 14), { ...flat, at: [0, 0, R * 0.055], scale: [1, 1, 0.56] });
+    for (const [x, y, r] of [[-0.07, 0.085, 0.052], [0.06, -0.06, 0.026]]) k.add('gloss', 0xffffff, ball(R * r, 8), { ...flat, at: [R * x, R * y, R * 0.135], scale: [1, 1, 0.5], glow: 1.1 });
+    const p = k.mesh({ shadow: false }); p.position.set(0, 0, R * 0.28); e.add(p);
+    Object.defineProperty(e.userData, 'pupil', { value: p });   // not enumerable, so clone() doesn't serialise a whole mesh
+    return e;
+  });
+  const [ox, oy, oz] = eyes[0].position.toArray(), to = (x, y, z) => [x * R - ox, y * R - oy, z * R - oz];
+  for (const s of [-1, 1]) {
+    face.add('gloss', 0xfffaf0, ball(R * 0.4, 20), { ...flat, at: to(s * 0.4, 0.42, 0.7), glow: 0.3 });
+    const lash = []; for (let i = 0; i <= 6; i++) { const a = 0.35 + i / 6 * 2.44; lash.push(to(s * 0.4 + Math.cos(a) * 0.41, 0.42 + Math.sin(a) * 0.41, 0.72)); }
+    face.add('gloss', INK, tube(lash, R * 0.035, 6, 14), flat);
+    face.add('gloss', 0xff8d7a, ball(R * 0.13, 10), { ...flat, at: to(s * 0.6, -0.1, 0.755), scale: [1, 0.7, 0.45], rot: [0, s * 0.65, 0], glow: 0.12 });
+  }
+  const smile = []; for (let i = 0; i <= 6; i++) { const x = (i / 6 - 0.5) * 0.5, y = -0.3 + 1.5 * x * x; smile.push(to(x, y, Math.sqrt(1 - x * x - y * y) + 0.005)); }
+  face.add('gloss', INK, tube(smile, R * 0.036, 6, 14), flat);
+  eyes[0].geometry = face.geometry(); eyes[0].material = eyes[0].userData.pupil.material;
+  return g;
 }
 
 // ------------------------------------------------------------- club
+// Hands, forearms and heads are sculpted (tools/sculpt/models/clubs.mjs) and
+// arrive a moment after the shaft.
 export function buildClub() {
-  const g = new THREE.Group();                        // pivot = hands
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.011, 1.05, 6), new THREE.MeshStandardMaterial({ color: 0xc8ccd2, metalness: 0.8, roughness: 0.3 }));
-  shaft.position.y = -0.525;
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.014, 0.26, 8), new THREE.MeshStandardMaterial({ color: 0x1d1d22, roughness: 0.9 }));
-  grip.position.y = -0.1;
-  const glove = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.075), new THREE.MeshStandardMaterial({ color: 0xf6f3ea, roughness: 0.8 }));
-  glove.position.y = -0.05;
-  const glove2 = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.09, 0.07), new THREE.MeshStandardMaterial({ color: 0xc98e66, roughness: 0.8 }));
-  glove2.position.set(0, -0.14, 0.004);
-  const heads = {
-    driver: new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 10), new THREE.MeshStandardMaterial({ color: 0x23232b, metalness: 0.5, roughness: 0.35 })),
-    wood: new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 10), new THREE.MeshStandardMaterial({ color: 0x6b3a1e, metalness: 0.4, roughness: 0.4 })),
-    iron: new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.06, 0.09), new THREE.MeshStandardMaterial({ color: 0xd0d4da, metalness: 0.9, roughness: 0.25 })),
-    wedge: new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, 0.085), new THREE.MeshStandardMaterial({ color: 0xb08a5a, metalness: 0.8, roughness: 0.3 })),
-    putter: new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, 0.12), new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.9, roughness: 0.2 })),
-  };
-  heads.driver.scale.set(0.8, 0.6, 1.2); heads.wood.scale.set(0.75, 0.5, 1.1);
-  // heads lie across the line of aim (heel to toe sideways), not pointing at the target
-  for (const h of Object.values(heads)) { h.position.y = -1.06; h.rotation.y = Math.PI / 2; h.castShadow = true; g.add(h); }
-  g.add(shaft, grip, glove, glove2);
+  const g = new THREE.Group(), k = new Kit(12);                        // pivot = hands
+  k.add('brass', 0xd4d8de, turned([[0.0075, -1.05], [0.011, -0.2]], 10), { vary: 0 }).add('gloss', 0x16161c, turned([[0.0135, -0.29], [0.0165, -0.26], [0.018, 0.02], [0.02, 0.035], [0.014, 0.045]], 12), { vary: 0 });
+  for (const y of [-0.31, -0.3]) k.add('paint', 0xd8322a, turned([[0.0125, y], [0.0125, y + 0.006]], 10));
+  g.add(k.mesh());
+  const heads = {};
+  for (const id of ['driver', 'wood', 'iron', 'wedge', 'putter']) { heads[id] = new THREE.Group(); g.add(heads[id]); }
   g.userData.heads = heads;
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  const metal = surface(0xffffff, { rough: 0.26, metal: 0.55, fuzz: 0.1 }), skin = surface(0xffffff, { rough: 0.8, fuzz: 0.35, bump: 0.05, grain: 900 });
+  loadModels(['clubs']).then(() => {
+    for (const p of model('clubs').parts) { const m = new THREE.Mesh(p.geos[0], p.mat === 'metal' ? metal : skin); m.castShadow = m.receiveShadow = true; (heads[p.name] ?? g).add(m); }
+  }).catch(e => console.warn('club model', e));
   return g;
 }
 
 // Fishing rod held in first person, with a line to the bobber.
 export function buildRod() {
-  const g = new THREE.Group();
-  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.014, 1, 6), new THREE.MeshStandardMaterial({ color: 0x3a2a1a, roughness: 0.6 }));
-  const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.03, 12), new THREE.MeshStandardMaterial({ color: 0xc0c4ca, metalness: 0.8, roughness: 0.3 }));
+  const g = new THREE.Group(), k = new Kit(21), r = new Kit(22), b = new Kit(23);
+  // one metre tall: updateRod stretches it to about one and a half
+  k.add('wood', 0x7a3f1c, turned([[0.0125, -0.34], [0.009, 0.0], [0.005, 0.5]], 10), { vary: 0 }).add('wood', 0xd9b27c, turned([[0.012, -0.5], [0.019, -0.49], [0.02, -0.42], [0.015, -0.37], [0.019, -0.33], [0.013, -0.31]], 12));
+  k.add('brass', 0xd9a441, turned([[0.0165, -0.405], [0.0165, -0.395]], 12));
+  for (const y of [-0.2, 0, 0.17, 0.32, 0.43, 0.495]) { const q = 0.0045 + 0.010 * (0.5 - y); k.add('brass', 0xd9a441, new THREE.TorusGeometry(q, 0.0016, 5, 12), { at: [0, y, 0.008 + q], rot: [Math.PI / 2, 0, 0], scale: [1, 1, 0.7] }).add('cloth', 0xc02a20, turned([[0.0125 - 0.01 * (y + 0.3), y - 0.008], [0.0125 - 0.01 * (y + 0.3), y + 0.008]], 8)); }
+  r.add('brass', 0xd9a441, turned([[0.012, -0.022], [0.042, -0.02], [0.044, -0.014], [0.028, -0.01], [0.028, 0.01], [0.044, 0.014], [0.042, 0.02], [0.012, 0.024]], 20)).add('rope', 0xf4f0e4, turned([[0.034, -0.012], [0.034, 0.012]], 16));
+  r.add('iron', 0x24262a, box(0.06, 0.006, 0.012), { at: [0.022, 0.03, 0] }).add('wood', 0x7a3f1c, turned([[0.006, 0.03], [0.01, 0.045], [0.009, 0.065], [0.004, 0.07]], 8), { at: [0.047, 0, 0] });
+  b.add('gloss', 0xf4281e, turned([[0.012, -0.125], [0.07, -0.095], [0.113, -0.04], [0.12, 0]], 20), { glow: 0.15 }).add('gloss', 0xfff6e4, turned([[0.12, 0], [0.108, 0.05], [0.07, 0.098], [0.03, 0.12]], 20), { glow: 0.1 }).add('gloss', 0x1a1420, turned([[0.1215, -0.008], [0.1215, 0.008]], 20)).add('wood', 0xd9b27c, turned([[0.016, 0.11], [0.013, 0.2]], 8));
+  const rod = k.mesh(), reel = r.mesh(), bob = b.mesh();
   const lineGeo = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 24 }, () => new THREE.Vector3()));
   const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 }));
   line.frustumCulled = false;
-  const bob = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), new THREE.MeshStandardMaterial({ color: 0xff3b30, roughness: 0.4 }));
-  const bobTop = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffffff }));
-  bobTop.position.y = 0.09; bob.add(bobTop);
   g.add(rod, reel, line, bob);
   g.userData = { rod, reel, line, bob };
   return g;
@@ -199,22 +252,6 @@ export function updateRod(g, cam, target, t, tension, progress) {
   pos.needsUpdate = true;
 }
 
-// First-person forearms: sleeve + skin cylinders stretched shoulder -> grip.
-export function buildArms() {
-  const g = new THREE.Group();
-  const mk = () => {
-    const a = new THREE.Group();
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1, 10), new THREE.MeshStandardMaterial({ color: 0xff9a3c, roughness: 0.9 }));
-    sleeve.position.y = 0.5; sleeve.scale.y = 0.45; sleeve.position.y = 0.225;
-    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.05, 1, 10), new THREE.MeshStandardMaterial({ color: 0xc98e66, roughness: 0.8 }));
-    fore.scale.y = 0.6; fore.position.y = 0.7;
-    a.add(sleeve, fore);
-    g.add(a);
-    return a;
-  };
-  g.userData.l = mk(); g.userData.r = mk();
-  return g;
-}
 const _up = new THREE.Vector3(0, 1, 0), _d = new THREE.Vector3();
 export function stretch(obj, a, b) {
   _d.subVectors(b, a);
@@ -225,171 +262,3 @@ export function stretch(obj, a, b) {
 }
 
 export { textTexture };
-
-// ------------------------------------------------------------- windmill (hole 5)
-// A giant mini-golf windmill: white tower, red cap, four lattice sails. The
-// rotor is returned separately so the game can set its angle every frame.
-export function buildWindmill(course, wm) {
-  const g = new THREE.Group();
-  const h = course.h(wm.at[0], wm.at[1]);
-  g.position.set(wm.at[0], h, wm.at[1]);
-  const white = new THREE.MeshStandardMaterial({ color: 0xf3ede2, roughness: 0.9 });
-  const red = new THREE.MeshStandardMaterial({ color: 0xc8402e, roughness: 0.8 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.9 });
-  const sail = new THREE.MeshStandardMaterial({ color: 0xfff6e0, roughness: 1, side: THREE.DoubleSide });
-  const tower = new THREE.Mesh(new THREE.CylinderGeometry(wm.tower * 0.8, wm.tower * 1.05, wm.towerH, 8), white);
-  tower.position.y = wm.towerH / 2; tower.castShadow = tower.receiveShadow = true;
-  const cap = new THREE.Mesh(new THREE.ConeGeometry(wm.tower * 1.25, 3.2, 8), red);
-  cap.position.y = wm.towerH + 1.5; cap.castShadow = true;
-  const door = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.2, 0.2), wood);
-  door.position.set(0, 1.1, wm.tower * 1.0);
-  g.add(tower, cap, door);
-  if (wm.sign) {
-    // a sign on the tower's face, between the door and the sails (owner: the Lookers windmill)
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true });
-    new THREE.TextureLoader().load(wm.sign, t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; mat.map = t; mat.needsUpdate = true; });
-    const w = wm.tower * 2.1, hgt = w / 1.575, y = wm.towerH * 0.42;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, hgt + 0.3, 0.2), new THREE.MeshStandardMaterial({ color: 0xfaf3e6, emissive: 0x2a2620, roughness: 0.6 }));
-    const pic = new THREE.Mesh(new THREE.PlaneGeometry(w, hgt), mat);
-    const zf = wm.tower * 0.98 + 0.25;
-    back.position.set(0, y, zf); pic.position.set(0, y, zf + 0.11);
-    g.add(back, pic);
-  }
-  const rotor = new THREE.Group();
-  rotor.position.set(0, wm.hubH, wm.face);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.8, 12), red);
-  hub.rotation.x = Math.PI / 2; rotor.add(hub);
-  for (let b = 0; b < wm.blades; b++) {
-    const arm = new THREE.Group(); arm.rotation.z = b * 2 * Math.PI / wm.blades;
-    const spar = new THREE.Mesh(new THREE.BoxGeometry(wm.len, 0.35, 0.35), wood); spar.position.x = wm.len / 2;
-    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(wm.len * 0.78, 1.5), sail); cloth.position.set(wm.len * 0.56, 0.85, 0.05);
-    spar.castShadow = cloth.castShadow = true;
-    arm.add(spar, cloth); rotor.add(arm);
-  }
-  g.add(rotor);
-  g.userData.rotor = rotor;
-  return g;
-}
-
-// ------------------------------------------------------------- billboards (hole 5)
-// Two posts, a frame, and the picture, turned to face the fairway back toward
-// the tee. Textures load in the background; the frame shows until they arrive.
-export function buildBillboards(course, list) {
-  const g = new THREE.Group(), loader = new THREE.TextureLoader();
-  const wood = new THREE.MeshStandardMaterial({ color: 0x4a3426, roughness: 0.85 });
-  for (const b of list ?? []) {
-    const [x, z] = b.at, y = course.h(x, z), lift = 2.6;
-    const board = new THREE.Group();
-    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-    loader.load(b.img, t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; mat.map = t; mat.needsUpdate = true; });
-    const pic = new THREE.Mesh(new THREE.PlaneGeometry(b.w, b.h), mat);
-    pic.position.y = lift + b.h / 2;
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.5, b.h + 0.5, 0.25), new THREE.MeshStandardMaterial({ color: b.light ? 0xf4efe4 : 0x2b2230, roughness: 0.6 }));
-    frame.position.set(0, lift + b.h / 2, -0.15);
-    board.add(frame, pic);
-    for (const sx of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, lift + b.h * 0.6, 0.35), wood);
-      post.position.set(sx * b.w * 0.32, (lift + b.h * 0.6) / 2 - 0.3, -0.35); post.castShadow = true; board.add(post);
-    }
-    board.position.set(x, y, z);
-    board.rotation.y = Math.atan2(0 - x, (z + 60) - z);   // face a point down the fairway toward the tee
-    board.traverse(o => { if (o.isMesh) o.castShadow = true; });
-    g.add(board);
-  }
-  return g;
-}
-
-// ------------------------------------------------------------- crazy golf (hole 8)
-// White timber rails with red caps along the felt, red-and-white bumpers, a
-// sign, and string lights (emissive bulbs only: no point lights, so phones
-// stay fast). Every prop is under 0.6 m so the cup reads from anywhere.
-export function buildCrazyGolf(course, h) {
-  const g = new THREE.Group(), M = h.mini;
-  const timber = new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.8 });
-  const cap = new THREE.MeshStandardMaterial({ color: 0xd6362e, roughness: 0.6 });
-  for (const [x1, z1, x2, z2] of miniRails(h)) {
-    const len = Math.hypot(x2 - x1, z2 - z1), mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, yaw = Math.atan2(x2 - x1, z2 - z1);
-    let top = -Infinity, bot = Infinity;
-    for (let k = 0; k <= 8; k++) { const y = course.h(x1 + (x2 - x1) * k / 8, z1 + (z2 - z1) * k / 8); top = Math.max(top, y); bot = Math.min(bot, y); }
-    const hgt = top + M.railH - (bot - 0.05);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(M.rail * 2, hgt, len + M.rail * 2), timber);
-    rail.position.set(mx, bot - 0.05 + hgt / 2, mz); rail.rotation.y = yaw; rail.castShadow = rail.receiveShadow = true;
-    const c = new THREE.Mesh(new THREE.BoxGeometry(M.rail * 2.4, 0.04, len + M.rail * 2.4), cap);
-    c.position.set(mx, bot - 0.05 + hgt + 0.02, mz); c.rotation.y = yaw;
-    g.add(rail, c);
-  }
-  const red = new THREE.MeshStandardMaterial({ color: 0xe8413a, roughness: 0.4, emissive: 0x401010 });
-  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, emissive: 0x303030 });
-  for (const [x, z, r] of h.bumpers ?? []) {
-    const y = course.h(x, z);
-    for (let k = 0; k < 3; k++) {
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.1, 20), k % 2 ? white : red);
-      band.position.set(x, y + 0.05 + k * 0.1, z); band.castShadow = true; g.add(band);
-    }
-    const top = new THREE.Mesh(new THREE.SphereGeometry(r * 0.55, 14, 10), new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffc030, emissiveIntensity: 0.8 }));
-    top.position.set(x, y + 0.32, z); g.add(top);
-  }
-  // the Block Party: chunky toy-voxel cubes, a pixel pattern on every face
-  const pix = (base) => {
-    const c = document.createElement('canvas'); c.width = c.height = 8;
-    const x = c.getContext('2d'), rng = mulberry32(base);
-    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { const k = 0.82 + rng() * 0.3; x.fillStyle = `rgb(${Math.min(255, ((base >> 16) & 255) * k) | 0},${Math.min(255, ((base >> 8) & 255) * k) | 0},${Math.min(255, (base & 255) * k) | 0})`; x.fillRect(i, j, 1, 1); }
-    const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; return t;
-  };
-  const blockCols = [0xff6b5a, 0xffc93c, 0x4fb6ff, 0x7bd96b, 0xc58bff];
-  (h.blocks ?? []).forEach(([x, z, s], i) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), new THREE.MeshStandardMaterial({ map: pix(blockCols[i % blockCols.length]), roughness: 0.7, emissive: 0x181818 }));
-    m.position.set(x, course.h(x, z) + s / 2, z); m.castShadow = m.receiveShadow = true; g.add(m);
-  });
-  // string lights on posts down both sides of the lane
-  const bulbCols = [0xff5a7a, 0xffd34a, 0x5ad1ff, 0x8aff7a];
-  const bulbGeo = new THREE.SphereGeometry(0.06, 8, 6), postMat = new THREE.MeshStandardMaterial({ color: 0x3a3030 });
-  const P = h.path, off = M.w / 2 + 1.4;
-  const posts = [];
-  for (const side of [-1, 1]) for (let i = 0; i < P.length - 1; i++) {
-    const dx = P[i + 1][0] - P[i][0], dz = P[i + 1][1] - P[i][1], l = Math.hypot(dx, dz);
-    for (let t = 0; t <= (i === P.length - 2 ? 1 : 0.99); t += 0.5) posts.push([P[i][0] + dx * t - dz / l * off * side, P[i][1] + dz * t + dx / l * off * side, side]);
-  }
-  for (const [x, z] of posts) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 2.4, 6), postMat); p.position.set(x, course.h(x, z) + 1.2, z); g.add(p); }
-  for (const side of [-1, 1]) {
-    const ps = posts.filter(p => p[2] === side);
-    for (let i = 0; i < ps.length - 1; i++) {
-      const [ax, az] = ps[i], [bx, bz] = ps[i + 1], ay = course.h(ax, az) + 2.35, by = course.h(bx, bz) + 2.35;
-      for (let k = 0; k < 8; k++) {
-        const t = (k + 0.5) / 8, sag = Math.sin(t * Math.PI) * 0.35;
-        const b = new THREE.Mesh(bulbGeo, new THREE.MeshBasicMaterial({ color: bulbCols[(i * 8 + k) % 4] }));
-        b.position.set(ax + (bx - ax) * t, ay + (by - ay) * t - sag, az + (bz - az) * t); g.add(b);
-      }
-    }
-  }
-  const sign = buildLabel(h.deck ? `CRAZY GOLF · ${h.deck.replace(/^The /, '').toUpperCase()}` : 'CRAZY GOLF', '#ffe066', 'rgba(60,20,90,0.85)');
-  sign.position.set(h.tee[0] - 3.2, course.h(h.tee[0] - 3.2, h.tee[1] - 1) + 2.0, h.tee[1] - 1); sign.scale.set(3.2, 0.8, 1);
-  g.add(sign);
-  return g;
-}
-// The turnstile: a post and three striped arms sweeping the felt. The rotor
-// turns with rotation.y = -angle, matching the flat windmill in physics.
-export function buildTurnstile(course, wm) {
-  const g = new THREE.Group();
-  const y = course.h(wm.at[0], wm.at[1]);
-  g.position.set(wm.at[0], y, wm.at[1]);
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(wm.tower, wm.tower * 1.2, wm.towerH, 12), new THREE.MeshStandardMaterial({ color: 0xffe066, roughness: 0.5 }));
-  post.position.y = wm.towerH / 2; post.castShadow = true;
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(wm.tower * 1.4, 12, 10), new THREE.MeshStandardMaterial({ color: 0xe8413a, emissive: 0x501010 }));
-  knob.position.y = wm.towerH;
-  g.add(post, knob);
-  const rotor = new THREE.Group(); rotor.position.y = wm.hubH;
-  const red = new THREE.MeshStandardMaterial({ color: 0xe8413a, roughness: 0.5 }), white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
-  for (let b = 0; b < wm.blades; b++) {
-    const arm = new THREE.Group(); arm.rotation.y = -b * 2 * Math.PI / wm.blades;
-    for (let k = 0; k < 5; k++) {
-      const seg = new THREE.Mesh(new THREE.CylinderGeometry(wm.bladeR * 0.8, wm.bladeR * 0.8, wm.len / 5, 10), k % 2 ? white : red);
-      seg.rotation.z = Math.PI / 2; seg.position.x = wm.len * (k + 0.5) / 5; seg.castShadow = true;
-      arm.add(seg);
-    }
-    rotor.add(arm);
-  }
-  g.add(rotor);
-  g.userData.rotor = rotor;
-  return g;
-}
