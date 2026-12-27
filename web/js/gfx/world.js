@@ -58,7 +58,7 @@ export function createGfx(renderer, scene, camera) {
       for (const m of mine) { const u = unseen.get(m) ?? { mask: m.layers.mask, n: 0 }; u.n++; unseen.set(m, u); m.layers.mask = 0; }
       try { await picture.warm(o); } catch (e) { console.warn('warm', e); }
       for (const m of mine) { const u = unseen.get(m); if (!--u.n) { m.layers.mask = u.mask; unseen.delete(m); } }   // two warm-ups can overlap
-      if (rehearse) picture.rehearse(o);
+      if (rehearse) try { picture.rehearse(o); } catch (e) { console.warn('rehearse', e); }
     },
     setCup(r) { uni.uCup.value.z = r; },   // a power-up widened the hole
     degrade,
