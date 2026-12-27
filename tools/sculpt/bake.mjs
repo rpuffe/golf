@@ -3,6 +3,7 @@
 //   node tools/sculpt/bake.mjs [name ...]      (default: every file in models/)
 // A model file default-exports { bones: {name: [x,y,z] bind position}, parts: [...] }.
 // A part: { name, mat, shapes, cell?, soft?, color?, ao? (false = unoccluded), lod? (false = near only) }.
+// or { name, mat, build(lod, bones) } returning the arrays sdf.mjs mesh() returns, for surfaces that are not solids (feathers, webs).
 // Deterministic: the same source always writes the same bytes.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,14 +19,14 @@ fs.mkdirSync(out, { recursive: true });
 
 for (const name of names) {
   const t0 = Date.now(), M = (await import(pathToFileURL(path.join(here, 'models', name + '.mjs')))).default;
-  const bones = Object.keys(M.bones), body = field(M.parts.filter(p => p.ao !== false).map(p => p.shapes.flat(9).filter(s => s && s.op === 'add')));
+  const bones = Object.keys(M.bones), body = field(M.parts.filter(p => p.ao !== false && p.shapes).map(p => p.shapes.flat(9).filter(s => s && s.op === 'add')));
   const head = { bones: bones.map(b => [b, M.bones[b]]), parts: [] }, chunks = []; let size = 0, tris = [0, 0];
   const put = a => { const b = Buffer.from(a.buffer, a.byteOffset, a.byteLength), at = size; chunks.push(b); size += b.length; const pad = (4 - size % 4) % 4; if (pad) { chunks.push(Buffer.alloc(pad)); size += pad; } return at; };
   for (const p of M.parts) {
     const lods = [];
     for (const [l, mul] of LODS.entries()) {
       if (l && p.lod === false) continue;
-      const m = mesh(p.shapes, { cell: (p.cell ?? 0.012) * mul, bones, occluders: p.ao === false ? null : body, soft: p.soft, color: p.color });
+      const m = p.build ? p.build(l, bones) : mesh(p.shapes, { cell: (p.cell ?? 0.012) * mul, bones, occluders: p.ao === false ? null : body, soft: p.soft, color: p.color });
       const n = m.pos.length / 3; if (!n) { if (l) continue; throw new Error(`${name}/${p.name}: empty mesh (cell too big for the shape?)`); }
       if (n > 65535) throw new Error(`${name}/${p.name}: ${n} vertices, over 65535: raise its cell size`);
       const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; m.pos.forEach((v, i) => { lo[i % 3] = Math.min(lo[i % 3], v); hi[i % 3] = Math.max(hi[i % 3], v); });
