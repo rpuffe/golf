@@ -5496,7 +5496,7 @@ function renderBallPick() {
   $('ballsDone').textContent = left > 0 ? `Pick ${left} more` : 'Done';
   $('ballLine').innerHTML = `${ids.map(id => ballIcon(ball(id))).join('')}<span>Change balls</span>`;
 }
-$('ballLine').addEventListener('click', () => { packing = pickedBalls(); renderBallPick(); showStep('balls'); padFocus($('ballPick').firstElementChild); });
+$('ballLine').addEventListener('click', () => { packing = pickedBalls(); renderBallPick(); showStep('balls'); padFocus($('ballPick').querySelector('.on')); });
 $('ballsDone').addEventListener('click', () => { showStep('pick'); padFocus($('ballLine')); });
 $('ballPick').addEventListener('click', e => {
   const btn = e.target.closest('.bp'); if (!btn || !packing) return;
@@ -5515,15 +5515,21 @@ function renderBallChoose() {
   $('ballChoose').classList.toggle('hidden', !show);
   if (!show) { $('ballChoose').classList.remove('open'); return; }
   // one chip: the ball on the tee and what it does. Tap it for the others.
-  const html = G.bag.map((b, i) => `<button class="bc${i === G.ballIdx ? ' active' : ''}${b.alive ? '' : ' dead'}" data-i="${i}" ${i === G.ballIdx ? `aria-expanded="${$('ballChoose').classList.contains('open')}"` : ''} ${b.alive ? '' : 'disabled'}>${ballIcon(b)}<span><b>${esc(b.name)}</b><small>${esc(b.alive ? b.trait.desc : 'lost')}</small></span></button>`).join('');
-  if ($('ballChoose').dataset.html !== html) { $('ballChoose').innerHTML = html; $('ballChoose').dataset.html = html; }
+  const html = G.bag.map((b, i) => `<button class="bc${i === G.ballIdx ? ' active' : ''}${b.alive ? '' : ' dead'}" data-i="${i}" ${b.alive ? '' : 'disabled'}>${ballIcon(b)}<span><b>${esc(b.name)}</b><small>${esc(b.alive ? b.trait.desc : 'lost')}</small></span></button>`).join('');
+  const box = $('ballChoose');
+  if (box.dataset.html !== html) {
+    const had = box.contains(document.activeElement);
+    box.innerHTML = html; box.dataset.html = html;
+    if (had) box.querySelector('.active')?.focus({ preventScroll: true });
+  }
+  box.querySelector('.active')?.setAttribute('aria-expanded', box.classList.contains('open'));
 }
 $('ballChoose').addEventListener('click', e => {
   const b = e.target.closest('.bc'); if (!b || b.disabled || G.strokes !== 0) return;
   const box = $('ballChoose'), i = +b.dataset.i;
   if (i === G.ballIdx) { box.classList.toggle('open'); return; }
   box.classList.remove('open');
-  G.ballIdx = i; G.previewDirty = true;
+  G.ballIdx = i; G.previewDirty = true; renderBallChoose();   // now, while the tapped button still has focus
   G.ballTagFull = false; G.ballTagT = 2; sfx.newBall?.();
   roomSendProgress();
 });
@@ -5558,7 +5564,7 @@ $('play').addEventListener('click', () => {
   const r = titleRoom;
   roomAction((c, name) => r.create ? c.create(name) : c.join(r.code, name));
 });
-for (const b of document.querySelectorAll('#title .tback')) b.addEventListener('click', () => showStep(b.dataset.back || (titleRoom ? 'room' : 'mode')));
+for (const b of document.querySelectorAll('#title .tback')) b.addEventListener('click', () => { showStep(b.dataset.back || (titleRoom ? 'room' : 'mode')); if (b.dataset.back === 'pick') padFocus($('ballLine')); });
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') $('soloBtn').click(); });
 
 async function endRound() {
