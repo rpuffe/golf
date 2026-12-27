@@ -466,9 +466,11 @@ function behindCurtain(i, work) {
   const job = curtain.job = {};
   $('loadSmall').textContent = `Hole ${i + 1}`; $('loadName').textContent = HOLES[i].name;
   $('loading').classList.remove('hidden', 'lift'); curtain.since = performance.now(); curtain.frames = 0;
-  const go = () => { if (curtain.job !== job || job.on) return; job.on = true; try { work(); } finally { curtain.frames = 3; } };
+  const go = () => { if (curtain.job !== job || job.on) return; job.on = true; try { work(); curtain.frames = 3; } catch (e) { curtain.job = null; liftCurtain(); throw e; } };
   requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 250);   // no frames come while the tab is hidden
 }
+// nothing you press reaches a hole you can't see yet (the pad checks for itself)
+addEventListener('keydown', e => { if (!curtain.job) return; e.stopImmediatePropagation(); if (e.code === 'Space' || e.code === 'Enter') e.preventDefault(); }, true);
 function updateCurtain() {                        // after each picture
   if (!curtain.frames || (curtain.frames > 1 && --curtain.frames > 1) || performance.now() - curtain.since < 600) return;
   curtain.frames = 0; curtain.job = null;
@@ -5310,7 +5312,7 @@ function pollPad(dt) {
   padPrev = p;
   if (!p) return;
   if (p.active) { setInput('pad'); noteInput(); }
-  if (INPUT !== 'pad') return;
+  if (INPUT !== 'pad' || curtain.job) return;
   if (p.pressed.some(Boolean)) unlockAudio();
   const P = k => p.pressed[BTN[k]];
   if (P('MENU')) { if ($('help').classList.contains('hidden')) openHelp(); else $('help').classList.add('hidden'); return; }
@@ -5382,7 +5384,7 @@ function padBack(root) {
   else if (root.id === 'reactBar') root.classList.remove('open');
   else if (root.id === 'moneyStrip') endMoney();
   else if (root.id === 'between') { G.possess = false; G.standMode = false; G.chatPick = false; G.teethPick = false; renderEmoteButtons(); padFocus($('betweenGo')); }
-  else if (root.id === 'title') { const b = [...root.querySelectorAll('.tstep:not(.hidden) .tback')][0]; if (b?.disabled) showStep(b.dataset.back); else b?.click(); }   // backing out of a half-packed bag keeps the old one
+  else if (root.id === 'title') { const b = [...root.querySelectorAll('.tstep:not(.hidden) .tback')][0]; if (b) b.click(); }
 }
 // in play: what the sticks and buttons do in each mode
 function padGame(p, dt) {
@@ -5484,7 +5486,7 @@ $('padKeysGrid').addEventListener('click', e => { const b = e.target.closest('bu
 
 // ============================================================ title / end
 $('name').value = store.get('ghg_name') || store.get('golf_name') || '';
-// ---- ball picker (title card): exactly four lit; a fifth tap unlights the oldest pick
+// ---- ball picker (title card): exactly four lit; the rest go grey until you drop one
 let packing = null;   // the balls ticked so far while the packing list is open
 function renderBallPick() {
   const ids = packing ?? pickedBalls(), left = 4 - ids.length, ball = id => SIGNATURE.find(b => b.trait === id);
@@ -5494,14 +5496,15 @@ function renderBallPick() {
   $('ballsDone').textContent = left > 0 ? `Pick ${left} more` : 'Done';
   $('ballLine').innerHTML = `${ids.map(id => ballIcon(ball(id))).join('')}<span>Change balls</span>`;
 }
-$('ballLine').addEventListener('click', () => { packing = pickedBalls(); renderBallPick(); showStep('balls'); });
+$('ballLine').addEventListener('click', () => { packing = pickedBalls(); renderBallPick(); showStep('balls'); padFocus($('ballPick').firstElementChild); });
+$('ballsDone').addEventListener('click', () => { showStep('pick'); padFocus($('ballLine')); });
 $('ballPick').addEventListener('click', e => {
   const btn = e.target.closest('.bp'); if (!btn || !packing) return;
   const id = btn.dataset.id;
   packing = packing.includes(id) ? packing.filter(x => x !== id) : [...packing, id];
   if (packing.length === 4) store.set('ghg3d_bag', JSON.stringify(packing));   // a half-packed bag is never saved
   renderBallPick(); sfx.tick?.();
-  if (INPUT === 'pad') padFocus($('ballPick').querySelector(`[data-id="${id}"]`));
+  padFocus($('ballPick').querySelector(`[data-id="${id}"]`));   // the list was redrawn: keep your place
 });
 renderBallPick();
 renderCharPick();
@@ -5512,7 +5515,7 @@ function renderBallChoose() {
   $('ballChoose').classList.toggle('hidden', !show);
   if (!show) { $('ballChoose').classList.remove('open'); return; }
   // one chip: the ball on the tee and what it does. Tap it for the others.
-  const html = G.bag.map((b, i) => `<button class="bc${i === G.ballIdx ? ' active' : ''}${b.alive ? '' : ' dead'}" data-i="${i}" ${b.alive ? '' : 'disabled'}>${ballIcon(b)}<span><b>${esc(b.name)}</b><small>${esc(b.alive ? b.trait.desc : 'lost')}</small></span></button>`).join('');
+  const html = G.bag.map((b, i) => `<button class="bc${i === G.ballIdx ? ' active' : ''}${b.alive ? '' : ' dead'}" data-i="${i}" ${i === G.ballIdx ? `aria-expanded="${$('ballChoose').classList.contains('open')}"` : ''} ${b.alive ? '' : 'disabled'}>${ballIcon(b)}<span><b>${esc(b.name)}</b><small>${esc(b.alive ? b.trait.desc : 'lost')}</small></span></button>`).join('');
   if ($('ballChoose').dataset.html !== html) { $('ballChoose').innerHTML = html; $('ballChoose').dataset.html = html; }
 }
 $('ballChoose').addEventListener('click', e => {

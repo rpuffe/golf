@@ -310,7 +310,6 @@ body:not(.drawn) #title { background: var(--dusk); }   /* until there's a pictur
 .card input:focus { border-color: var(--green); outline: none; }
 .card .alt { margin-top: 6px; min-height: 44px; padding: 0 12px; background: none; border: 0; color: var(--ink2); }
 @media (hover: hover) { .card .alt:hover { text-decoration: underline; text-underline-offset: 3px; } }
-.card .how { font-size: 14px; color: var(--ink2); margin-top: 6px; }
 /* the logo greets you once; after that the page's own heading is enough */
 #title .card:has(.tstep[data-step="mode"].hidden) :is(#crest, h1) { display: none; }
 body:has(#lb:not(.hidden)) :is(#title, #end) { visibility: hidden; }
