@@ -371,6 +371,14 @@ export function buildGooseBreed(breed = 'embden') {
   return g;
 }
 
+// One of every kind the course can spring on you, for building shaders early.
+export function buildGooseSampler() {
+  const all = new THREE.Group(), young = buildGooseBreed('embden'), boss = buildGooseBreed('embden');
+  young.scale.setScalar(GOOSE_SCALE * 0.45); const { crown, aura } = buildBossCrown(); boss.userData.neckPivot.add(crown); boss.add(aura);
+  all.add(young, boss, ...GOOSE_BREEDS.map(b => buildGooseBreed(b))); all.updateMatrixWorld(true);
+  return all;
+}
+
 // ================================================================ boss crown
 // crown: parent it to a goose's neckPivot (it sits on the head out of the box);
 // aura: parent it to the goose root (a flat ring at its feet). Both are in

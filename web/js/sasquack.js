@@ -110,23 +110,6 @@ const bindOf = name => model('sasquack').bones.find(([b]) => b === name)[1];
 const between = (a, b) => { const p = bindOf(a), q = bindOf(b); return [q[0] - p[0], q[1] - p[1], q[2] - p[2]]; };
 const THIGH = -between('legL', 'kneeL')[1], SHIN = -between('kneeL', 'footL')[1];
 
-// It first appears mid-drop, and compiling its shaders there froze the game for a
-// second. So the first frame after it joins a scene draws one empty triangle of each part.
-function warmUp(g, parts) {
-  const joined = () => {
-    g.removeEventListener('added', joined);
-    const warm = new THREE.Group();
-    for (const p of Object.values(parts)) {
-      const geo = new THREE.BufferGeometry(); Object.assign(geo.attributes, p.geometry.attributes); geo.setIndex([0, 0, 0]);
-      const m = new THREE.SkinnedMesh(geo, p.material); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.bind(p.skeleton, p.bindMatrix);
-      m.onAfterRender = () => warm.removeFromParent();
-      warm.add(m);
-    }
-    g.parent.add(warm);
-  };
-  g.addEventListener('added', joined);
-}
-
 export function buildMonsterGoose() {
   const g = new THREE.Group(); g.name = 'MonsterGoose';
   const rig = group(g), nodes = {};      // rig is posed by animateMonsterGoose (hop, shake); g itself is main.js's
@@ -157,7 +140,6 @@ export function buildMonsterGoose() {
   const legL = mkLeg('L'), legR = mkLeg('R');
 
   const skin = attachModel('sasquack', g, nodes, materials());
-  warmUp(g, skin.parts);
 
   // A held pine runs through the closed fist, crown up when the forearm is level.
   // main.js hangs it upside down (z = PI), so the animator turns the grip to stand it up.

@@ -7,7 +7,7 @@ import { buildCourse } from './course.js';
 import { simulate, launch, frameAt, prepColliders, puttPower, puttMetres, windmillAngle, auraGrowth, CLUBS, CLUB_ORDER, R, CUP_R, FPS } from './physics.js';
 import { extraColliders, placeTombs } from './trees.js';
 import { GOLFERS, buildGolfer, animateGolfer, golferAddress, buildGolferPortrait, GOLFER_IMPACT } from './golfers.js';
-import { buildGooseBreed, buildBossCrown, animateBossCrown } from './geese.js';
+import { buildGooseBreed, buildGooseSampler, buildBossCrown, animateBossCrown } from './geese.js';
 import { buildMonsterGoose, animateMonsterGoose, MONSTER_GRAB_PICK, MONSTER_THROW_RELEASE } from './sasquack.js';
 import { buildOldTom, animateOldTom, buildScareFace, animateScareFace, oldTomAddress, setOldTomOpacity, SWING_IMPACT } from './characters.js';
 import { HOLES, TOTAL_PAR, resolveHole } from './holes.js';
@@ -3469,12 +3469,13 @@ let avatar = null;
 const charId = () => { const c = store.get('ghg3d_char'); return GOLFERS.some(g => g.id === c) ? c : 'pro'; };
 const tintHex = color => new THREE.Color(ROOM_COLORS[color % ROOM_COLORS.length]).getHex();
 function makeAvatar() {
+  const tint = G.room ? tintHex(G.room.myColor ?? 0) : undefined, key = `${charId()}|${tint}`;
+  if (avatar?.userData.key === key) return;                    // the title card already made it
   if (avatar) scene.remove(avatar);
-  avatar = buildGolfer(charId(), G.room ? tintHex(G.room.myColor ?? 0) : undefined);
-  scene.add(avatar); warmUp(avatar);
+  avatar = buildGolfer(charId(), tint); avatar.userData.key = key;
+  avatar.visible = false; scene.add(avatar);
+  return gfx.warm(avatar, { rehearse: G.mode === 'title' });
 }
-// Build a character's shaders while nobody is looking, so its first appearance doesn't freeze the game.
-function warmUp(a) { a.visible = true; renderer.compile(a, camera, scene); a.visible = false; }
 function renderCharPick() {
   const cur = charId();
   $('charPick').innerHTML = GOLFERS.map(g => `<button type="button" class="cp${g.id === cur ? ' on' : ''}" data-id="${g.id}" title="${esc(g.blurb)}">${portraits[g.id] ? `<img alt="" src="${portraits[g.id]}">` : '<i>🏌️</i>'}<b>${esc(g.name)}</b></button>`).join('');
@@ -3483,8 +3484,9 @@ function renderCharPick() {
 const portraits = {};
 $('charPick').addEventListener('click', e => {
   const b = e.target.closest('.cp'); if (!b) return;
-  store.set('ghg3d_char', b.dataset.id); renderCharPick(); sfx.tick?.();
+  store.set('ghg3d_char', b.dataset.id); renderCharPick(); sfx.tick?.(); makeAvatar();
 });
+$('charPick').addEventListener('error', e => { const b = e.target.closest?.('.cp'); if (b) { delete portraits[b.dataset.id]; renderCharPick(); } }, true);   // no picture: back to the emoji
 function updateAvatar(dt) {
   if (!avatar || G.mode === 'walk') return;
   const s = G.shot, fc = G.flightCam;
@@ -3534,8 +3536,10 @@ function rivalAvatar(r) {
   const want = r.prog?.char && GOLFERS.some(g => g.id === r.prog.char) ? r.prog.char : 'pro';
   if (!r.avatar || r.avatarId !== want) {
     if (r.avatar) scene.remove(r.avatar);
-    r.avatar = buildGolfer(want, tintHex(r.color ?? 0)); r.avatarId = want; r.avatarAt = null;
-    scene.add(r.avatar); warmUp(r.avatar);
+    r.avatar = buildGolfer(want, tintHex(r.color ?? 0)); r.avatarId = want; r.avatar.visible = false; r.avatarAt = null;
+    // see-through from the start, so fading to a ghost later needs no new shaders
+    r.avatar.traverse(o => { for (const m of o.material ? [o.material].flat() : []) m.transparent = m.forceSinglePass = true; });
+    scene.add(r.avatar); gfx.warm(r.avatar);
   }
   return r.avatar;
 }
@@ -4137,7 +4141,6 @@ function updateSasquack(dt) {
       const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.18, 8), new THREE.MeshStandardMaterial({ color: 0xf2ead8 })); stem.position.y = 0.09;
       const cap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xd8402e })); cap.position.y = 0.17;
       m.add(stem, cap); m.position.set(G.ball.x, G.course.h(G.ball.x, G.ball.z), G.ball.z); G.holeGroup.add(m); S.mushroom = m;
-      ballMesh.position.y += 0.22;
     });
     if (S.pine && t < SQ.throw) S.pine.rotation.x = Math.sin(t * 6) * 0.3;   // waggle
     if (t >= SQ.swing) sasqOnce('swing', () => {
@@ -5885,7 +5888,7 @@ function frame() {
     } else if (G.mode === 'address' || G.mode === 'wheel' || G.mode === 'title' || (spareSwing() && !G.shot)) updateAddressCam(dt);
     updateWheel(dt);
     updateIdleHint(dt);
-    if (!G.shot || G.shot.kind === 'shoo') { const b = G.tomGrab ? G.tomGrab.myLie : G.ball; ballMesh.position.set(b.x, b.y, b.z); }
+    if (!G.shot || G.shot.kind === 'shoo') { const b = G.tomGrab ? G.tomGrab.myLie : G.ball; ballMesh.position.set(b.x, b.y + (G.sasq?.mushroom ? 0.22 : 0), b.z); }
     // camera shake
     if (G.shake > 0) {
       camera.position.x += (Math.random() - 0.5) * G.shake * 0.25;
@@ -6497,7 +6500,10 @@ loadHole(0);
 G.mode = 'title';
 renderClubs(); renderBag();
 connectLive();
-requestAnimationFrame(frame);
+// Build the first picture's shaders side by side before drawing it: the title card already works meanwhile.
+Promise.race([gfx.warmFirst(), new Promise(ok => setTimeout(ok, 6000))]).then(() => { G.tLast = performance.now() / 1000; requestAnimationFrame(frame); });
+// Get your golfer and every kind of goose ready while the player reads the title card, one at a time.
+setTimeout(async () => { await makeAvatar(); for (const o of [sasq, scareFace, buildGooseSampler()]) await gfx.warm(o, { rehearse: true }); }, 400);
 // Old Tom plans holes 2-7 while the player reads the title card.
 HOLES.forEach((_, i) => { if (i) setTimeout(() => ensureTom(i), 600 + i * 300); });
 

@@ -87,6 +87,9 @@ try {
     } catch (e) { failed++; console.error(name, 'FAILED', e.message); }
   }
   if (play) { const r = await js(PLAY); console.log(r); if (/NOT|REFUSED/.test(r)) failed++; }
+  // a warm-up that never gives an object back leaves it invisible for good
+  const lost = await js(`(async () => { await new Promise(ok => setTimeout(ok, 6000)); const l = []; golf.gfx.scene.traverse(o => { if (o.material && !o.layers.mask) l.push(o.name || o.type); }); return l.length + ' ' + [...new Set(l)].join(); })()`);
+  if (!lost.startsWith('0 ')) { failed++; console.error('invisible for good: ' + lost); }
   console.log('gpu:', await js(`(()=>{const g=document.createElement('canvas').getContext('webgl2');const e=g.getExtension('WEBGL_debug_renderer_info');return g.getParameter(e.UNMASKED_RENDERER_WEBGL)})()`));
   if (errors.length) { failed++; console.error('page errors:\n' + [...new Set(errors)].slice(0, 10).join('\n')); }
 } finally {

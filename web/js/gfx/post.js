@@ -61,6 +61,34 @@ export function createPicture(renderer, scene, camera, startTier) {
   }
   blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); blank.needsUpdate = true;
 
+  // Build o's shaders off to the side; resolves when they are ready to draw. The
+  // target matters: shaders built for the canvas are not the ones the picture uses.
+  async function warm(o) {
+    renderer.getDrawingBufferSize(size);
+    if (!rt) targets(size.x, size.y);
+    const was = renderer.getRenderTarget(); renderer.setRenderTarget(rt.main);
+    const mats = renderer.compile(o, camera, scene); renderer.setRenderTarget(was);
+    // not compileAsync: it never resolves if a material is thrown away meanwhile (a new hole loading)
+    while (mats.size) {
+      for (const m of mats) { const p = renderer.properties.get(m).currentProgram; if (!p || p.isReady()) mats.delete(m); }
+      await new Promise(ok => setTimeout(ok, 10));
+    }
+  }
+  // Draw o once where nobody sees it, so its meshes are on the card before it first appears.
+  function rehearse(o) {
+    const LAYER = 1 << 30, undo = [], set = (t, k, v) => { undo.push([t, k, t[k]]); t[k] = v; };
+    scene.traverse(l => { if (l.isLight) set(l.layers, 'mask', l.layers.mask | LAYER); });
+    o.traverse(m => { set(m, 'visible', true); set(m, 'frustumCulled', false); if (m.material) set(m.layers, 'mask', LAYER); });
+    set(camera.layers, 'mask', LAYER); set(renderer.shadowMap, 'autoUpdate', false);
+    const loose = !o.parent, tiny = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }), was = renderer.getRenderTarget();
+    if (loose) scene.add(o);
+    try { renderer.setRenderTarget(tiny); renderer.render(scene, camera); } finally {
+      renderer.setRenderTarget(was); if (loose) scene.remove(o);
+      for (const [t, k, v] of undo.reverse()) t[k] = v;
+      tiny.dispose();
+    }
+  }
+
   const size = new THREE.Vector2(), look = new THREE.Vector3(), sun = new THREE.Vector3(), labels = [];
   function render() {
     renderer.getDrawingBufferSize(size);
@@ -107,5 +135,5 @@ export function createPicture(renderer, scene, camera, startTier) {
     while (steps.length) { const step = steps.shift(); if (step(ground) !== false) { rt?.all.forEach(t => t.dispose()); rt = null; return true; } }
     return false;
   }
-  return { render, degrade, tier: () => tier };
+  return { render, warm, rehearse, degrade, tier: () => tier };
 }
