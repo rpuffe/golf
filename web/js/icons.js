@@ -43,6 +43,7 @@ const ICONS = {
   muted: p('M3.5 9.3h3.7L12 5.2v13.6l-4.8-4.1H3.5z', C.stone) + p('M15.5 9.5l5 5M20.5 9.5l-5 5'),
   mic: `<rect x="8.7" y="2.8" width="6.6" height="11.4" rx="3.3" fill="${C.coral}"/>` + p('M5.3 11.5a6.7 6.7 0 0 0 13.4 0M12 18.2v3M8.5 21.2h7'),
   micoff: `<rect x="8.7" y="2.8" width="6.6" height="11.4" rx="3.3" fill="${C.stone}"/>` + p('M5.3 11.5a6.7 6.7 0 0 0 13.4 0M12 18.2v3M8.5 21.2h7M4 3.5l16 17'),
+  menu: p('M5 7h14M5 12h14M5 17h14', 'none', 'stroke-width="2.3"'),
   help: p('M8.3 8.7a3.8 3.8 0 1 1 5.7 3.3c-1.4.8-2 1.5-2 3M12 19.2v.1', 'none', 'stroke-width="2.3"'),
   chat: p('M3 5h18v12h-9.5L7 21v-4H3z', C.paper) + dot(8, 11, 1.2) + dot(12, 11, 1.2) + dot(16, 11, 1.2),
   play: p('M7 4.5 19 12 7 19.5z', 'currentColor'),

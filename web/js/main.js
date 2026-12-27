@@ -95,7 +95,7 @@ const G = {
   stats: null, scoped: false, scopeT: 0, breath: 1, holding: false, gasp: 0,
   walk: null, camPos: new THREE.Vector3(), camLook: new THREE.Vector3(), flightCam: null,
   ghost: null, race: { status: 'level', last: 'level', round: 0 },
-  trails: [], hintsShown: {}, celebrate: 0, tLast: performance.now() / 1000, time: 0,
+  trails: [], hintsShown: { swing: store.get('ghg3d_swung') === '1' }, celebrate: 0, tLast: performance.now() / 1000, time: 0,
   stymieTold: false,
 };
 const bag = () => G.bag[G.ballIdx] ?? G.rangeBall ?? RANGE_BALL;
@@ -355,7 +355,7 @@ function bagHTML() {
   const balls = [...G.bag];
   if (G.ballIdx >= G.bag.length) balls.push(bag());
   return `<div class="balls">${balls.map((b, i) =>
-    `<div class="ball${b.alive ? '' : ' dead'}${i === G.ballIdx ? ' active' : ''}" title="${esc(b.name)}: ${esc(b.trait.desc)}">${ballIcon(b)}<b>${esc(b.name)}</b>${esc(b.trait.label)}</div>`).join('')}</div>`;
+    `<div class="ball${b.alive ? '' : ' dead'}${i === G.ballIdx ? ' active' : ''}" title="${esc(b.name)}: ${esc(b.trait.desc)}">${ballIcon(b)}</div>`).join('')}</div>`;
 }
 // one ball-to-pin number for the HUD and the flyover card
 function pinText(b) { const dp = dist2(b, G.cup); return dp.toFixed(dp < 10 ? 1 : 0); }
@@ -367,7 +367,7 @@ function updateHUD() {
   const bp = $('bugPar'); bp.textContent = toPar === 0 ? 'E' : toPar > 0 ? `+${toPar}` : String(toPar);
   bp.classList.toggle('under', toPar < 0); bp.classList.toggle('over', toPar > 0);
   $('bugHole').textContent = G.holeIdx + 1; $('bugParHole').textContent = `Par ${h.par}`; $('bugDist').textContent = `${pinText(G.ball)} m`;
-  $('bugLie').textContent = SURF_LABEL[G.course.surf(G.ball.x, G.ball.z)] ?? '';
+  $('bugLie').textContent = G.strokes ? SURF_LABEL[G.course.surf(G.ball.x, G.ball.z)] ?? '' : '';
   const now = G.strokes + 1, n = Math.max(h.par, now);
   const dots = Array.from({ length: n }, (_, i) => `<i class="${i + 1 < now ? 'done' : i + 1 === now ? 'now' : ''}">${i + 1}</i>`).join('');
   if ($('bugStrokes').dataset.h !== dots) { $('bugStrokes').innerHTML = dots; $('bugStrokes').dataset.h = dots; }
@@ -427,7 +427,6 @@ function startRound(startHole = 0) {
   const tomTotal = G.room ? 0 : HOLES.reduce((s, _, i) => s + ensureTom(i).length, 0);   // rooms race friends, not Tom
   G.tomTotal = tomTotal;
   G.ghostSource = G.room ? 'room' : pbGhost && pbGhost.total <= tomTotal ? 'pb' : 'oldtom';
-  if (G.room) resetRivalsForRound();
   G.bonkSeen = false; G.strikeDone = false; G.grabs = 0;
   G.powerUp = null; G.scareDone = false; G.usedGimme = false; G.sasqRound = 0; G.lastLoss = null; G.leaderTaxed = false;
   drawWheelOrder();
@@ -457,6 +456,27 @@ function resetTransient() {
   flightSound(0);
   if (G.gooseCam) endGooseCam();
 }
+// Building a hole holds the page up for a moment, longer on a slow device. So the
+// loading screen goes up, gets painted, and only then does the work start. Its ball
+// keeps rolling because the browser moves it without our help. It lifts once the
+// new hole has really been drawn.
+const curtain = { job: null, frames: 0, since: 0 };
+function behindCurtain(i, work) {
+  if (G.noCurtain) { work(); return; }           // the test hooks want the hole at once
+  const job = curtain.job = {};
+  $('loadSmall').textContent = `Hole ${i + 1}`; $('loadName').textContent = HOLES[i].name;
+  $('loading').classList.remove('hidden', 'lift'); curtain.since = performance.now(); curtain.frames = 0;
+  const go = () => { if (curtain.job !== job || job.on) return; job.on = true; try { work(); } finally { curtain.frames = 3; } };
+  requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 250);   // no frames come while the tab is hidden
+}
+function updateCurtain() {                        // after each picture
+  if (!curtain.frames || (curtain.frames > 1 && --curtain.frames > 1) || performance.now() - curtain.since < 600) return;
+  curtain.frames = 0; curtain.job = null;
+  if (G.mode === 'flyover') G.fly.t = 0;          // nobody has seen it yet
+  liftCurtain();
+}
+function liftCurtain() { $('loading').classList.add('lift'); setTimeout(() => { if (!curtain.job) $('loading').classList.add('hidden'); }, 350); }
+
 function loadHole(i) {
   resetTransient();
   G.holeIdx = i;
@@ -528,7 +548,7 @@ function loadHole(i) {
 // if the player stalls at address.
 // (round 8, S10) "lift to cancel" replaces S14: letting go before the flick cancels the swing
 const steps = (...lines) => lines.map(l => `<span>${l}</span>`).join('');
-const CONTROL_HINT = () => W3(steps('↔ Drag the course to aim', '↓↑ Pad: drag down, flick up', '✋ Lift your finger to cancel'),
+const CONTROL_HINT = () => W3(steps('↔ Drag the course to aim', '✋ Lift your finger to cancel'),
   steps('↔ Drag sideways to aim', '↓↑ Drag down, flick up to swing', '✋ Let go to cancel'),
   steps('Ⓛ Left stick aims · LB RB clubs', 'Ⓡ Right stick: pull back, push forward', '✋ Let it spring back to cancel', 'RT power swing · Ⓨ overview'));
 function holeHint() {
@@ -1805,7 +1825,7 @@ function doShot({ power, tempo = 1, drift = 0, clubId = G.club }) {
     G.strokes++;
     recordStroke(start, sim);
     roomSendShot(start, sim, clubId, world.wmPhase);
-    G.hintsShown.swing = true; G.treeHitAt = null;
+    if (!G.hintsShown.swing) { G.hintsShown.swing = true; store.set('ghg3d_swung', '1'); } G.treeHitAt = null;
     G.lastShotAt = performance.now(); G.galleryFrom = new Set(); G.gallerySaid = false;
     hud.hint('');
     if (L.pure) G.stats.pure++;
@@ -2623,6 +2643,7 @@ function startFlyover() {
   $('flyHole').textContent = `Hole ${G.holeIdx + 1} · Par ${h.par} · ${pinText(G.ball)} m`;   // (S9) the HUD's own number
   $('flyName').textContent = h.name;
   $('flySkip').textContent = W3('Tap to skip', 'Click to skip', 'Ⓐ to skip');
+  $('banner').classList.remove('show');            // the last hole's result
   $('flyTitle').classList.add('show'); document.body.classList.add('flying');
   hud.hint('');
   sfx.slowmo();
@@ -2656,7 +2677,7 @@ function endFlyover() {
   if (G.holeIdx === 0 || G.holeScores.filter(Number.isInteger).length === 0) say('tee', vars(), {});
   hud.hint(holeHint()); G.idleSince = 0;
   const first = !G.holeScores.some(Number.isInteger) || G.holeIdx === 0;
-  G.ballTagFull = first; G.ballTagT = first ? 4 : 2.5;
+  G.ballTagFull = false; G.ballTagT = first ? 4 : 2.5;   // the chip by the club says what it does
   setTimeout(() => { if (G.mode === 'address' && !G.wheel && G.holeDef === h0) startWheel(); }, 300);
   if (h0.deck) hud.toast(`Tonight: ${esc(h0.deck)}.`);
   if (h0.finale) { finaleStakes(); startFinalGroup(); }
@@ -3024,11 +3045,14 @@ $('moneyStrip').addEventListener('click', e => {
   endMoney();
 });
 function goNextHole() {
-  if (G.mode !== 'between') return;
-  G.elsewhere = [];
-  $('between').classList.add('hidden'); document.body.classList.remove('between', 'waiting');
-  G.between = null;
-  loadHole(G.holeIdx + 1);
+  if (G.mode !== 'between' || curtain.job) return;
+  behindCurtain(G.holeIdx + 1, () => {
+    if (G.mode !== 'between') return;
+    G.elsewhere = [];
+    $('between').classList.add('hidden'); document.body.classList.remove('between', 'waiting');
+    G.between = null;
+    loadHole(G.holeIdx + 1);
+  });
 }
 $('betweenHead').addEventListener('click', () => $('between').classList.toggle('open'));
 $('betweenWait').addEventListener('click', e => {
@@ -5060,13 +5084,13 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 const bulletLbl = () => W3('● BULLET CAM · TAP TO SKIP', '● BULLET CAM · CLICK TO SKIP', '● BULLET CAM · Ⓐ TO SKIP');
 const HELP_ROWS = {
   touch: [['Aim', 'Drag the course sideways.'], ['Swing', 'On the pad: drag down, flick up.'], ['Curve', 'Flick up at an angle.'],
-    ['Cancel', 'Lift your finger before the flick.'], ['Club', 'Tap a club.'], ['Overview', 'Tap 🛰.'], ['Zoom', 'Tap 🔭.'], ['Sound', 'Tap 🔊 and 🎙️.']],
+    ['Cancel', 'Lift your finger before the flick.'], ['Look around', 'Tap 🛰 or 🔭.']],
   mouse: [['Aim', 'Drag sideways. Or A / D.'], ['Swing', 'Drag down, flick up.'], ['Curve', 'Flick up at an angle.'],
     ['Cancel', 'Let go before the flick. Or Esc.'], ['Key swing', 'Hold Space, release, tap again.'], ['Club', '1–5 or scroll wheel.'],
-    ['Overview', 'O, or the 🛰 button.'], ['Zoom', 'Hold right-click or Z.'], ['Sound', 'M mutes. V mutes the voice.']],
+    ['Overview', 'O, or the 🛰 button.'], ['Zoom', 'Hold right-click or Z.']],
   pad: [['Aim', 'Left stick. D-pad nudges.'], ['Swing', 'Right stick: pull back, push forward.'], ['Curve', 'Push forward at an angle.'],
     ['Power swing', 'Hold RT while you swing (115%).'], ['Cancel', 'Let the stick spring back, or Ⓑ.'], ['Club', 'LB / RB.'],
-    ['Overview', 'Ⓨ: a sky view of the shot.'], ['Zoom', 'Hold LT. Hold RT to steady.'], ['Skip / OK', 'Ⓐ. Back is Ⓑ.'], ['Chat / sound', '⧉ (chat in a room).'], ['Help', '☰.']],
+    ['Overview', 'Ⓨ: a sky view of the shot.'], ['Zoom', 'Hold LT. Hold RT to steady.'], ['Skip / OK', 'Ⓐ. Back is Ⓑ.'], ['Chat / sound', '⧉ (chat in a room).']],
 };
 // every on-screen instruction speaks the input you're using; touch devices
 // never carry keyboard strings in the page (round 8, S10)
@@ -5077,7 +5101,6 @@ function applyInputCopy() {
   $('breath').style.display = INPUT === 'touch' ? 'none' : '';
   put('helpRows', HELP_ROWS[INPUT].map(([a, b]) => `<tr><td><b>${a}</b></td><td>${b}</td></tr>`).join(''));
   if (G.mode === 'flyover') $('flySkip').textContent = W3('Tap to skip', 'Click to skip', 'Ⓐ to skip');
-  $('ovBtn').querySelector('.k').textContent = W3('', 'O', 'Ⓨ');
   if (G.overview) put('ovLbl', W3('🛰 Overview · tap 🛰 to return', '🛰 Overview · O to return', '🛰 Overview · Ⓨ to return'));
 }
 applyInputCopy(); applyTV();
@@ -5254,11 +5277,13 @@ function keyAim(dt) {
     }
   }
 }
-function toggleMute() { setMuted(!isMuted()); $('muteBtn').innerHTML = icon(isMuted() ? 'muted' : 'sound'); }
-function toggleVoice() { setVoiceEnabled(!voiceEnabled()); $('voiceBtn').innerHTML = icon(voiceEnabled() ? 'mic' : 'micoff'); hud.toast(voiceEnabled() ? 'Commentator voice on' : 'Commentator voice off (captions stay)'); }
-$('muteBtn').addEventListener('click', toggleMute);
-$('voiceBtn').addEventListener('click', toggleVoice);
-function openHelp() { if (document.pointerLockElement) document.exitPointerLock(); $('help').classList.remove('hidden'); }
+const menuUp = () => !$('help').classList.contains('hidden');
+function toggleMute() { setMuted(!isMuted()); $('muteBtn').checked = !isMuted(); if (!menuUp()) hud.toast(isMuted() ? 'Sound off' : 'Sound on'); }
+function toggleVoice() { setVoiceEnabled(!voiceEnabled()); $('voiceBtn').checked = voiceEnabled(); if (!menuUp()) hud.toast(voiceEnabled() ? 'Commentator voice on' : 'Commentator voice off (captions stay)'); }
+$('muteBtn').checked = !isMuted(); $('voiceBtn').checked = voiceEnabled();
+$('muteBtn').addEventListener('change', toggleMute);
+$('voiceBtn').addEventListener('change', toggleVoice);
+function openHelp() { if (document.pointerLockElement) document.exitPointerLock(); $('muteReact').parentElement.classList.toggle('hidden', !G.room); $('help').classList.remove('hidden'); }
 $('helpBtn').addEventListener('click', openHelp);
 $('ovBtn').addEventListener('click', () => { unlockAudio(); toggleOverview(); });
 $('helpClose').addEventListener('click', () => $('help').classList.add('hidden'));
@@ -5313,7 +5338,7 @@ function navRoot() {
 }
 function defaultFocus(root, targets) {
   const pick = id => targets.find(el => el.id === id);
-  if (root.id === 'title') return (!$('name').value.trim() && pick('name')) || pick('roomStart') || pick('play') || pick('soloBtn') || pick($('roomCode').value.trim() ? 'roomJoinBtn' : 'roomCode') || targets[0];
+  if (root.id === 'title') return (!$('name').value.trim() && pick('name')) || pick('roomStart') || pick('play') || pick('ballsDone') || pick('soloBtn') || pick($('roomCode').value.trim() ? 'roomJoinBtn' : 'roomCode') || targets[0];
   if (root.id === 'between') return pick('betweenGo') || targets[0];
   if (root.id === 'help') return pick('helpClose') || targets[0];
   if (root.id === 'lb') return pick('lbClose') || targets[0];
@@ -5357,7 +5382,7 @@ function padBack(root) {
   else if (root.id === 'reactBar') root.classList.remove('open');
   else if (root.id === 'moneyStrip') endMoney();
   else if (root.id === 'between') { G.possess = false; G.standMode = false; G.chatPick = false; G.teethPick = false; renderEmoteButtons(); padFocus($('betweenGo')); }
-  else if (root.id === 'title') { const b = [...root.querySelectorAll('.tstep:not(.hidden) .tback')][0]; if (b) b.click(); }
+  else if (root.id === 'title') { const b = [...root.querySelectorAll('.tstep:not(.hidden) .tback')][0]; if (b?.disabled) showStep(b.dataset.back); else b?.click(); }   // backing out of a half-packed bag keeps the old one
 }
 // in play: what the sticks and buttons do in each mode
 function padGame(p, dt) {
@@ -5460,37 +5485,46 @@ $('padKeysGrid').addEventListener('click', e => { const b = e.target.closest('bu
 // ============================================================ title / end
 $('name').value = store.get('ghg_name') || store.get('golf_name') || '';
 // ---- ball picker (title card): exactly four lit; a fifth tap unlights the oldest pick
+let packing = null;   // the balls ticked so far while the packing list is open
 function renderBallPick() {
-  const ids = pickedBalls();
-  $('ballPick').innerHTML = SIGNATURE.map(b => `<button type="button" class="bp${ids.includes(b.trait) ? ' on' : ''}" data-id="${b.trait}" title="${esc(b.blurb)}">${ballIcon(b)}<b>${esc(b.name)}</b><small>${esc(b.blurb)}</small></button>`).join('');
+  const ids = packing ?? pickedBalls(), left = 4 - ids.length, ball = id => SIGNATURE.find(b => b.trait === id);
+  $('ballPick').innerHTML = SIGNATURE.map(b => { const on = ids.includes(b.trait);
+    return `<button type="button" class="bp${on ? ' on' : ''}" data-id="${b.trait}" aria-pressed="${on}" ${!on && !left ? 'disabled' : ''}>${ballIcon(b)}<span><b>${esc(b.name)}</b><small>${esc(b.blurb)}</small></span></button>`; }).join('');
+  $('ballsDone').disabled = left > 0;
+  $('ballsDone').textContent = left > 0 ? `Pick ${left} more` : 'Done';
+  $('ballLine').innerHTML = `${ids.map(id => ballIcon(ball(id))).join('')}<span>Change balls</span>`;
 }
+$('ballLine').addEventListener('click', () => { packing = pickedBalls(); renderBallPick(); showStep('balls'); });
 $('ballPick').addEventListener('click', e => {
-  const btn = e.target.closest('.bp'); if (!btn) return;
-  let ids = pickedBalls().filter(id => id !== btn.dataset.id);
-  if (ids.length === 4 || !btn.classList.contains('on')) { ids.push(btn.dataset.id); if (ids.length > 4) ids.shift(); }
-  if (ids.length < 4) { ids = pickedBalls(); }   // tapping a lit ball with only four lit: keep the four
-  store.set('ghg3d_bag', JSON.stringify(ids));
+  const btn = e.target.closest('.bp'); if (!btn || !packing) return;
+  const id = btn.dataset.id;
+  packing = packing.includes(id) ? packing.filter(x => x !== id) : [...packing, id];
+  if (packing.length === 4) store.set('ghg3d_bag', JSON.stringify(packing));   // a half-packed bag is never saved
   renderBallPick(); sfx.tick?.();
+  if (INPUT === 'pad') padFocus($('ballPick').querySelector(`[data-id="${id}"]`));
 });
 renderBallPick();
 renderCharPick();
 setTimeout(() => { try { for (const g of GOLFERS) portraits[g.id] = buildGolferPortrait(g.id); } catch { /* emoji fallback */ } renderCharPick(); }, 300);
 // ---- tee chooser: which living ball plays this hole (no switching mid-hole, like real golf)
 function renderBallChoose() {
-  const show = G.mode === 'address' && G.strokes === 0 && G.bag.filter(b => b.alive).length > 1 && !swing.active && G.ballPickedHole !== G.holeIdx;
+  const show = G.mode === 'address' && G.strokes === 0 && G.bag.filter(b => b.alive).length > 1 && !swing.active;
   $('ballChoose').classList.toggle('hidden', !show);
-  if (!show) return;
-  const html = G.bag.map((b, i) => `<button class="bc${i === G.ballIdx ? ' active' : ''}${b.alive ? '' : ' dead'}" data-i="${i}" title="${esc(b.name)}: ${esc(b.trait.desc)}" aria-label="${esc(b.name)}" ${b.alive ? '' : 'disabled'}>${ballIcon(b)}<span>${esc(b.name.split(' ').at(-1))}</span></button>`).join('');
+  if (!show) { $('ballChoose').classList.remove('open'); return; }
+  // one chip: the ball on the tee and what it does. Tap it for the others.
+  const html = G.bag.map((b, i) => `<button class="bc${i === G.ballIdx ? ' active' : ''}${b.alive ? '' : ' dead'}" data-i="${i}" ${b.alive ? '' : 'disabled'}>${ballIcon(b)}<span><b>${esc(b.name)}</b><small>${esc(b.alive ? b.trait.desc : 'lost')}</small></span></button>`).join('');
   if ($('ballChoose').dataset.html !== html) { $('ballChoose').innerHTML = html; $('ballChoose').dataset.html = html; }
 }
 $('ballChoose').addEventListener('click', e => {
   const b = e.target.closest('.bc'); if (!b || b.disabled || G.strokes !== 0) return;
-  G.ballIdx = +b.dataset.i; G.previewDirty = true;
-  // (owner playtest) chosen: fold the picker away so the ball underneath shows
-  clearTimeout(renderBallChoose.t); renderBallChoose.t = setTimeout(() => { G.ballPickedHole = G.holeIdx; renderBallChoose(); }, 700);
-  G.ballTagFull = true; G.ballTagT = 3; sfx.newBall?.();
+  const box = $('ballChoose'), i = +b.dataset.i;
+  if (i === G.ballIdx) { box.classList.toggle('open'); return; }
+  box.classList.remove('open');
+  G.ballIdx = i; G.previewDirty = true;
+  G.ballTagFull = false; G.ballTagT = 2; sfx.newBall?.();
   roomSendProgress();
 });
+addEventListener('pointerdown', e => { if (!e.target.closest?.('#ballChoose')) $('ballChoose').classList.remove('open'); }, true);
 function playerNameNow() { return $('name').value.trim().slice(0, 20) || G.playerName || 'Player'; }
 function beginPlay(startHole = 0) {
   unlockAudio();
@@ -5503,14 +5537,15 @@ function beginPlay(startHole = 0) {
   if (coarse) { touchSwing.classList.remove('hidden'); $('touchScope').classList.remove('hidden'); }
   G.booted = true;
   makeAvatar();
-  startRound(startHole);
+  if (G.room) resetRivalsForRound();   // now, not after the loading screen: friends may report in meanwhile
+  behindCurtain(startHole, () => startRound(startHole));
 }
 // ---- the title card, one step at a time (owner): Single player -> golfer and balls -> tee off;
 // Multiplayer -> room code (or create) -> golfer and balls -> join -> the lobby
 let titleRoom = null;   // { code } to join, { create: true }, or null for solo
 function showStep(step) {
   for (const el of document.querySelectorAll('#title .tstep')) el.classList.toggle('hidden', el.dataset.step !== step);
-  G.titleStep = step;
+  G.titleStep = step; if (step !== 'balls') { packing = null; renderBallPick(); }
   if (step === 'pick') put('play', titleRoom ? (titleRoom.create ? 'Create the room ⛳' : `Join room ${titleRoom.code} ⛳`) : 'Tee off ⛳');
   if (step !== 'lobby') roomErr('');
 }
@@ -5589,7 +5624,7 @@ async function endRound() {
   $('again').addEventListener('click', () => {
     $('end').classList.add('hidden');
     if (G.room) { showTitle(); openRoomPanel(); return; }
-    startRound(); lockPointer();
+    behindCurtain(0, () => startRound()); lockPointer();
   });
   if (G.room) renderRoomFinal();
   $('share').addEventListener('click', async () => {
@@ -5806,6 +5841,8 @@ function frame() {
   }
   if (G.course) layoutLabels(scene, camera, { ball: ballMesh.visible ? { pos: ballMesh.position, r: R * 1.4 } : null, awakeMs: Date.now() - lastInputAt });
   gfx.render(G.time * (0.6 + Math.min(1.5, Math.hypot(G.wind?.x ?? 0, G.wind?.z ?? 0) / 5)), ballMesh);
+  document.body.classList.add('drawn');
+  updateCurtain();
 }
 
 // ============================================================ multiplayer rooms
@@ -6126,7 +6163,7 @@ function renderLobby() {
   $('roomMembers').innerHTML = (G.room.members ?? []).map(m => {
     const look = m.id === G.room.me ? myLook() : m.look ?? {}, golfer = GOLFERS.find(g => g.id === look.char);
     return `<li class="${m.online ? '' : 'off'}">${whoHTML(m.color, look.char)}<span class="who"><b>${esc(m.name)}${m.id === G.room.me ? ' (you)' : ''}${m.host ? ico(' 👑') : ''}${m.online ? '' : ' · away'}</b>`
-      + `<small>${golfer ? esc(golfer.name) : ''}${look.balls?.length ? ` · ${look.balls.map(esc).join(', ')}` : ''}</small></span></li>`;
+      + `<small>${golfer ? esc(golfer.name) : ''}</small></span></li>`;
   }).join('');
   const host = G.room.hostId === G.room.me;
   const joinable = G.room.started && G.room.playingRound !== G.room.round;
@@ -6139,7 +6176,7 @@ function renderLobby() {
   $('roomWait').textContent = !G.room.started ? `Waiting for ${hostName} to start…`
     : G.room.playingRound === G.room.round && !G.room.inRound ? `Round over. Waiting for ${hostName} to start round ${G.room.round + 1}…`
     : 'Everyone is mid-round. The host can start the next one.';
-  $('roomNet').textContent = G.room.closed ? 'Room closed' : G.room.client.connected ? `● connected · ${(G.room.members ?? []).filter(m => m.online).length} online` : 'connecting…';
+  $('roomNet').textContent = G.room.closed ? 'Room closed' : G.room.client.connected ? '' : 'Connecting…';
 }
 function needName() {
   const n = $('name').value.trim();
@@ -6251,7 +6288,7 @@ window.golf = {
       stats: G.stats ? { ...G.stats } : null, fps: G.fps, cup: G.cup, graveyard: graveyard().length,
     };
   },
-  start(name = 'Robot') { $('name').value = name; $('play').click(); },
+  start(name = 'Robot') { G.noCurtain = true; $('name').value = name; $('play').click(); G.noCurtain = false; },
   swing({ club, power = 1, tempo = 1, drift = 0, yaw } = {}) {
     if (!canSwing()) return false;
     if (club) setClub(club);
@@ -6352,5 +6389,6 @@ Promise.race([gfx.warmFirst(), new Promise(ok => setTimeout(ok, 6000))]).then(()
 setTimeout(async () => { await makeAvatar(); for (const o of [sasq, scareFace, buildGooseSampler()]) await gfx.warm(o, { rehearse: true }); }, 400);
 // Old Tom plans holes 2-7 while the player reads the title card.
 HOLES.forEach((_, i) => { if (i) setTimeout(() => ensureTom(i), 600 + i * 300); });
+liftCurtain();   // the title card takes clicks from here on
 
 $('powerChip').addEventListener('click', () => { const el = $('powerChip'); el.classList.remove('mini'); clearTimeout(renderPowerChip.t); if (narrow()) renderPowerChip.t = setTimeout(() => el.classList.add('mini'), 2500); });

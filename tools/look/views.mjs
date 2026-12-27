@@ -116,6 +116,9 @@ const menu = (body, extra = {}) => ({ title: true, run: `(async () => {${PRELUDE
 Object.assign(VIEWS, {
   'hud-title': menu(''),
   'hud-pick': menu(`$('name').value = 'Pat'; $('soloBtn').click();`),
+  'hud-balls': menu(`$('soloBtn').click(); $('ballLine').click(); $('ballPick').querySelector('.on').click();`),
+  'hud-ballchip': hud(1, `$('ballChoose').querySelector('.active').click();`, { wait: 300 }),
+  'hud-loading': menu(`await nap(500); $('loading').classList.remove('hidden', 'lift');`, { wait: 500 }),
   'hud-room': menu(`$('name').value = 'Pat'; $('roomBtn').click();`),
   'hud-lobby': menu(`await lobby();`),
   'hud-padkeys': menu(`$('name').focus(); $('padKeys').classList.remove('hidden');`),
