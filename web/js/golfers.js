@@ -1,19 +1,21 @@
-// Golfers: the five selectable player characters. Procedural low-poly like the
-// rest of the scene (primitives only, no asset files), solid and opaque.
+// Golfers: the five selectable player characters. Each is one sculpted, skinned
+// model (tools/sculpt/models/<id>.mjs, baked to web/models/<id>.bin) wrapped
+// round the joints below.
 //
 // Space: origin at the feet, facing +Z. In 'swing' mode the rig turns side-on
 // (like Old Tom) so the shot flies toward group +Z and the ball sits at
 // g.userData.swingBall: stand them at a ball with golferAddress(). Every
 // character shares one rig (two-bone IK arms, hinged legs) and one animator;
-// only proportions, costume and a few personality numbers differ.
+// proportions and personality numbers live in golfer-rig.mjs.
 //
-// The look is a toy figure: big heads, big eyes with a glint, chunky hands.
-// Clothes detail (stripes, checks, cuffs, socks, soles) is baked into
-// per-triangle vertex colours, so it costs no extra meshes, and every material
-// carries a soft self-glow plus a fresnel rim taken from its own colour (see
-// toy()), so the figures pop off the grass at sunset and stay readable at night.
+// Meshes carry shape and folds; everything finer (stripes, tweed, knitting,
+// stubble, the mouth) is drawn by the material from the bind-pose position, so
+// it stays crisp at any distance and costs no triangles. g.userData.setLod(1)
+// swaps in the far meshes.
 
 import * as THREE from 'three';
+import { loadModels, attachModel, model, surface } from './models.js';
+import { SPECS, FOOT_H, LID_GAP, bindArm, bindJoints } from './golfer-rig.mjs';
 
 export const GOLFERS = [
   { id: 'pro', name: 'The Pro', blurb: 'Never misses. Allegedly.' },
@@ -22,225 +24,466 @@ export const GOLFERS = [
   { id: 'bogey', name: 'Sir Bogey', blurb: 'Par is for peasants.' },
   { id: 'mascot', name: 'The Mascot', blurb: 'Big ball. Bigger dreams.' },
 ];
+await loadModels(GOLFERS.map(g => g.id));
 
 const BALL_R = 0.07;                       // matches physics.js R
 export const GOLFER_IMPACT = 0.55;         // swing k at which the club meets the ball
 
-// Proportions and personality. hipY: hip joint height; sY/sX: shoulder joint
-// above the hip / out from the spine; UA/FA: upper arm / forearm; tilt: spine
-// tilt at address; club: grip top -> clubhead; hunch: resting spine lean.
-// idle / cheer / sulk pick each character's own little performance.
-const SPECS = {
-  pro: {
-    hipY: 0.88, sY: 0.46, sX: 0.205, legGap: 0.095, UA: 0.29, FA: 0.28, neck: 0.06, headS: 1.56,
-    tilt: 0.45, club: 0.95, hunch: -0.05, stance: 0.075, jump: 0.2, idle: 'lean',
-    cheer: { style: 'pump', P: 0.82, tuck: 0.5 }, sulk: 'palm',
-    run: { lean: 0.3, stride: 1, cad: 1, bounce: 0.08, arm: 1.1, sway: 0, knee: 1 },
-  },
-  birdie: {
-    hipY: 0.6, sY: 0.36, sX: 0.15, legGap: 0.065, UA: 0.235, FA: 0.225, neck: 0.04, headS: 1.5,
-    tilt: 0.42, club: 0.8, hunch: 0.4, stance: 0.03, jump: 0.1, idle: 'cane',
-    cheer: { style: 'hop', P: 0.62, tuck: 0.3 }, sulk: 'tut',
-    run: { lean: 0.12, stride: 0.62, cad: 1.5, bounce: 0.03, arm: 0.65, sway: 0.05, knee: 0.8, tuck: 0.12, wiggle: 0.2 },
-  },
-  kid: {
-    hipY: 0.54, sY: 0.3, sX: 0.15, legGap: 0.072, UA: 0.205, FA: 0.195, neck: 0.04, headS: 1.72,
-    tilt: 0.36, club: 0.66, hunch: 0, stance: 0.05, jump: 0.3, idle: 'shoulder',
-    cheer: { style: 'star', P: 0.7, tuck: 0.3 }, sulk: 'stomp',
-    run: { lean: 0.24, stride: 1.12, cad: 1.28, bounce: 0.12, arm: 1.3, sway: 0, knee: 1.15, flail: 0.1 },
-  },
-  bogey: {
-    hipY: 1.02, sY: 0.54, sX: 0.17, legGap: 0.08, UA: 0.34, FA: 0.33, neck: 0.1, headS: 1.52,
-    tilt: 0.55, club: 1.02, hunch: -0.06, stance: 0.04, jump: 0.16, idle: 'posh',
-    cheer: { style: 'click', P: 0.95, tuck: 0.2 }, sulk: 'huff',
-    run: { lean: -0.12, stride: 1.2, cad: 0.82, bounce: 0.08, arm: 0.75, sway: 0, knee: 1.6, chin: -0.18 },
-  },
-  mascot: {
-    hipY: 0.8, sY: 0.41, sX: 0.2, legGap: 0.1, UA: 0.28, FA: 0.27, neck: 0.01, headS: 1.1,
-    tilt: 0.4, club: 0.9, hunch: 0, stance: 0.09, jump: 0.32, idle: 'wave',
-    cheer: { style: 'spin', P: 0.78, tuck: 0.4 }, sulk: 'droop',
-    run: { lean: 0.16, stride: 0.85, cad: 1.12, bounce: 0.1, arm: 1.4, sway: 0.16, knee: 1, out: 0.1 },
-  },
-};
-const FOOT_H = 0.06;
-const BAG_Z = -0.5;           // the kid's bag rides diagonally, top over the left shoulder
-for (const S of Object.values(SPECS)) { S.TL = S.SL = (S.hipY - FOOT_H) / 2; }
-
-// ---------------------------------------------------------------- toy finish
-// A soft self-glow and a fresnel rim, both from the surface's own colour
-// (after vertex colours and maps), so painted stripes rim too. One closure
-// source for every material, so they all share a program per variant.
-const RIM = 0.5;
-function toy(m, glow, rim) {
-  const u = { uGlow: { value: glow }, uRim: { value: rim } };
-  m.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, u);
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uGlow;\nuniform float uRim;')
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        { float fr = 1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
-          totalEmissiveRadiance += diffuseColor.rgb * uGlow + mix(diffuseColor.rgb, vec3(1.0), 0.45) * (uRim * fr * fr * fr); }`);
+// ---------------------------------------------------------------- materials
+// surface() plus what a drawn costume needs. A pattern may also set
+//   gH  surface height in metres (folds, knitting, seams: lit as real relief)
+//   gR  roughness            gE  light of its own
+// and has these to draw with (all distances in metres):
+const DRAW = `
+float gH = 0.0, gR = -1.0, px = 0.001; vec3 gE = vec3(0.0);
+float inside(float d) { return clamp(0.5 - d / px, 0.0, 1.0); }                       // 1 where d < 0, one pixel soft
+float band(float x, float at, float w) { return inside(abs(x - at) - w); }
+float close(float waves) { return 1.0 - smoothstep(0.05, 0.2, px * waves); }           // fades detail of that many waves a metre
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+float ridge(float d, float w) { float k = max(w, 2.0 * px); d /= k; return exp(-d * d) * w / k; }                  // a stitch or seam, w wide, for gH
+float stick(vec3 p, vec3 a, vec3 b) { vec3 q = p - a, d = b - a; return length(q - d * clamp(dot(q, d) / dot(d, d), 0.0, 1.0)); }
+float blob(vec3 p, vec3 c, float r) { vec3 d = (p - c) / r; return exp(-dot(d, d)); }
+float folds(vec3 p, vec3 waves) { return noise(p * waves) + 0.5 * noise(p * waves * 2.1 + 7.0) - 0.75; }
+`;
+function drawn(color, { uniforms = {}, declare = '', pattern = '', ...opt }) {
+  const m = surface(color, { ...opt, pattern: `px = max(1e-5, 0.7 * length(fwidth(p))); ${pattern}` });
+  const base = m.onBeforeCompile, key = m.customProgramCacheKey() + declare;
+  m.customProgramCacheKey = () => key;
+  m.onBeforeCompile = s => {
+    base(s); Object.assign(s.uniforms, uniforms);
+    s.fragmentShader = s.fragmentShader
+      .replace('void main() {', `${DRAW}${declare}\nvoid main() {`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (gR >= 0.0) roughnessFactor = gR;')
+      .replace('#include <clearcoat_normal_fragment_begin>', `{ vec3 vp = -vViewPosition, sx = dFdx(vp), sy = dFdy(vp), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1) * faceDirection;
+        vec3 gr = sign(det) * (dFdx(gH) * r1 + dFdy(gH) * r2); normal = normalize(abs(det) * normal - gr); }\n#include <clearcoat_normal_fragment_begin>`)
+      .replace('#include <lights_physical_fragment>', 'totalEmissiveRadiance += gE;\n#include <lights_physical_fragment>');
   };
-  m.userData.toy = u;
+  // three's clone() drops shader hooks, and main.js clones materials to ghost a friend
+  m.clone = () => Object.assign(new THREE.MeshStandardMaterial().copy(m), { onBeforeCompile: m.onBeforeCompile, customProgramCacheKey: m.customProgramCacheKey });
   return m;
 }
-function mat(color, { rough = 0.75, metal = 0, glow = 0.12, rim = RIM, flat = false, side, map, vc = false } = {}) {
-  const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, flatShading: flat, map: map || null, vertexColors: vc });
-  if (side) m.side = side;
-  return toy(m, glow, rim);
-}
+const n3 = v => v.toFixed(5);                                   // a GLSL float
+const v3 = (...p) => `vec3(${p.flat().map(n3).join(', ')})`;
+const hex = c => `HEX(${new THREE.Color(c).getHex()})`;
+const shade = (c, k) => new THREE.Color(c).multiplyScalar(k).getHex();
+const PART = 'int part = int(vTint.r * 7.0 + 0.5); col = diffuseColor.rgb;\n';       // which idPart shape this is
 
-// ---------------------------------------------------------------- geometry helpers
-const V2 = pts => pts.map(p => new THREE.Vector2(p[0], p[1]));
-const sph = (r, w = 10, h = 8) => new THREE.SphereGeometry(r, w, h);
-const cap = (r, len, rs = 8) => new THREE.CapsuleGeometry(r, len, 2, rs);
-function mesh(geo, m, parent, x = 0, y = 0, z = 0) {
-  const o = new THREE.Mesh(geo, m); o.position.set(x, y, z);
-  if (parent) parent.add(o);
-  return o;
+// The mouth is drawn on the face, and the jaw bone moves the skin it sits on.
+// uMouth: half width factor, opening, smile (+) or frown (-), lopsidedness.
+function mouth(S, { lip, gap = 0, teeth = 0.02, deep = 0.055, curl = 0.03, lipW = 0.0065 }) {
+  const [x, y, w] = S.face.mouth, hy = S.hipY + S.sY + S.neck;
+  return `vec3 vp = -vViewPosition, X = dFdx(vp), Y = dFdy(vp), N = normalize(cross(X, Y)), V = normalize(vp), t = V - N * dot(V, N);
+    float xx = dot(X, X), yy = dot(Y, Y), xy = dot(X, Y), dt = max(1e-12, xx * yy - xy * xy), tx = dot(t, X), ty = dot(t, Y);
+    vec3 slip = (dFdx(vRest) * (tx * yy - ty * xy) + dFdy(vRest) * (ty * xx - tx * xy)) / dt / max(0.35, abs(dot(V, N)));
+    if (p.z > 0.05 && abs(p.y - ${n3(hy + y)}) < 0.1) {
+    float hw = ${n3(w)} * uMouth.x, mx = p.x - ${n3(x)}, my = p.y - ${n3(hy + y)}, u = clamp(mx / hw, -1.0, 1.0), a = 1.0 - u * u;
+    float top = uMouth.z * ${n3(curl)} * (u * u - 0.35) + uMouth.w * mx, H = 0.0022 + uMouth.y * ${n3(deep)};
+    float bot = top - H * pow(a, 0.62), over = max(0.0, abs(mx) - hw);
+    float d = max(max(my - top, bot - my), over) ;
+    float lipB = ${n3(lipW)} * (0.35 + 0.65 * sqrt(a)), under = my < (top + bot) * 0.5 ? 1.35 : 1.0, ld = length(vec2(max(0.0, d), over)) / (lipB * under);
+    float lipM = (1.0 - smoothstep(0.75, 1.1, ld)) * (1.0 - smoothstep(0.0, 0.3, over / hw * 6.0));
+    col = mix(col, ${hex(lip)}, lipM * 0.75); gH += 0.0028 * sqrt(max(0.0, 1.0 - (ld - 0.5) * (ld - 0.5) * 4.0)) * lipM; gR = mix(0.55, 0.36, lipM);
+    // creases where the cheeks bunch up at the corners
+    float cr = length(vec2((abs(mx) - hw * 1.1) * 1.6, my - top + 0.002)); gH -= 0.003 * exp(-cr * cr * 9000.0) * max(0.0, uMouth.z);
+    float im = inside(d);
+    if (im > 0.0) {
+      vec2 q = vec2(mx, my) + slip.xy * 0.007, q2 = vec2(mx, my) + slip.xy * 0.02;             // teeth and throat sit behind the lips
+      float tq = top - q.y, T = min(${n3(teeth)}, H * 0.62), th = T * (0.72 + 0.28 * sqrt(a));
+      vec3 throat = mix(${hex(0x7a1f24)}, ${hex(0x24070a)}, smoothstep(0.0, 0.03, top - q2.y));
+      float tongue = smoothstep(0.003, -0.003, length(vec2(q2.x * 0.55, q2.y - bot - H * 0.06)) - H * 0.42) * step(0.25, uMouth.y);
+      vec3 inn = mix(throat, ${hex(0xd9606a)} * (0.75 + 0.25 * smoothstep(0.0, 0.01, abs(q2.x))), tongue);
+      float cell = q.x / 0.0148, e = abs(fract(cell) - 0.5), seam = smoothstep(0.5 - 0.06 - px * 30.0, 0.5, e);
+      float tm = max(inside(tq - th), (1.0 - inside(tq - T - 0.0014)) * step(H, ${n3(teeth * 2.1)}));          // upper row, and a lower one while they're clenched
+      vec3 tooth = ${hex(0xfffbf2)} * (1.0 - 0.16 * seam) * (1.0 - 0.38 * smoothstep(0.55, 1.0, abs(u))) * (0.72 + 0.28 * smoothstep(0.0, 0.006, tq));
+      ${gap ? `tm *= 1.0 - inside(abs(q.x) - ${n3(gap)});` : ''}
+      vec3 mc = mix(inn, tooth, tm);
+      gE += tooth * tm * 0.22 * im; gR = mix(gR, 0.18, im * tm);
+      col = mix(col, mc, im);
+    }
+  }`;
 }
-const shade = (hex, k) => new THREE.Color(hex).multiplyScalar(k).getHex();
+// Skin: a rosy face, darker lips and ears, faint pores. marks = extra GLSL.
+function skin(S, color, { blush = 0xd9604a, rosy = 0.35, lip, marks = '', mouthOpt = {} }, uniforms) {
+  const hy = S.hipY + S.sY + S.neck, [ex, ey, ez] = S.face.eye;
+  return drawn(color, { rough: 0.55, fuzz: 0.35, uniforms, declare: 'uniform vec4 uMouth;', pattern: `
+    vec3 f = vec3(abs(p.x), p.y - ${n3(hy)}, p.z);
+    col *= 0.94 + 0.12 * noise(p * 22.0);
+    float ros = blob(f, ${v3(ex * 1.25, ey - 0.075, ez)}, 0.036) + 0.9 * blob(f, ${v3(0, ey - 0.066, ez + 0.09)}, 0.024) + 0.8 * step(0.0, f.y) * smoothstep(0.03, 0.06, f.x - ${n3(ex + 0.05)}) * step(f.z, 0.05);
+    col = mix(col, ${hex(blush)}, clamp(ros, 0.0, 1.0) * ${n3(rosy)});
+    col *= 1.0 - 0.28 * blob(f, ${v3(ex, ey - 0.002, ez + 0.03)}, 0.05);
+    gH += 0.00035 * noise(p * 420.0) * close(200.0);
+    ${marks}
+    ${S.face.mouth ? mouth(S, { lip, ...mouthOpt }) : ''}` });
+}
+// An eyeball: the bone turns it, so the iris follows the gaze.
+function eyeball(S, iris, { r = 0.62, pupil = 0.3, white = 0xfffaf2 } = {}) {
+  const [ex, ey, ez] = S.face.eye, hy = S.hipY + S.sY + S.neck;
+  return drawn(white, { rough: 0.1, fuzz: 0, pattern: `
+    vec3 d = normalize(p - vec3(sign(p.x) * ${n3(ex)}, ${n3(hy + ey)}, ${n3(ez + 0.01)})); float a = acos(clamp(d.z, -1.0, 1.0)), w = px / ${n3(S.face.eyeR)}, th = atan(d.y, d.x);
+    #define disc(R) smoothstep(R + w, R - w, a)
+    col *= mix(1.0, 0.72, smoothstep(0.1, 0.75, d.y)) * mix(${v3(1, 0.93, 0.9)}, vec3(1.0), smoothstep(1.25, 0.8, a));
+    vec3 ir = ${hex(iris)} * (0.75 + 0.5 * noise(vec3(cos(th) * 7.0, sin(th) * 7.0, a * 2.5))) * (1.15 - 0.9 * d.y) * mix(1.25, 0.8, smoothstep(${n3(pupil)}, ${n3(r)}, a));
+    col = mix(col, ${hex(iris)} * 0.12, disc(${n3(r)})); col = mix(col, ir, disc(${n3(r - 0.075)})); col = mix(col, vec3(0.004), disc(${n3(pupil)}));
+    float g1 = smoothstep(0.17, 0.12, length(d - normalize(vec3(-0.26, 0.34, 0.9)))), g2 = smoothstep(0.09, 0.05, length(d - normalize(vec3(0.24, -0.2, 0.95))));
+    gE += vec3(1.0) * g1 * 1.6 + vec3(0.8, 0.9, 1.0) * g2 * 0.5; gR = 0.08;` });
+}
+// Lids and brows (and whatever hair shares their part): paint ids.
+const bits = (S, skinHex, hairHex, more = '') => drawn(0xffffff, { rough: 0.6, fuzz: 0.3, pattern: `${PART}
+    if (part == 0) { float ly = length(p.xy - vec2(sign(p.x) * ${n3(S.face.eye[0])}, ${n3(S.hipY + S.sY + S.neck + S.face.eye[1])})); col = ${hex(skinHex)} * 0.86; }
+    else if (part == 1) { col = ${hex(hairHex)} * (0.8 + 0.4 * noise(p * vec3(60.0, 260.0, 60.0))); gH += 0.0012 * noise(p * vec3(90.0, 420.0, 90.0)) * close(420.0); }
+    ${more}` });
+const hair = (color, scale = 1, amp = 0.0022, more = '') => drawn(color, { rough: 0.62, fuzz: 0.45, pattern: `
+    float strand = noise(p * vec3(170.0, 60.0, 170.0) * ${n3(scale)}); col *= 0.72 + 0.5 * strand; gH += ${n3(amp)} * strand * close(${n3(170 * scale)}); ${more}` });
 
-// Flat per-triangle colours picked from the triangle's centroid (and normal):
-// stripes, checks, cuffs and soles without a single extra mesh.
-const _c = new THREE.Color(), _ta = new THREE.Vector3(), _tb = new THREE.Vector3(), _tc = new THREE.Vector3(), _tn = new THREE.Vector3();
-function paint(geo, fn) {
-  const g = geo.index ? geo.toNonIndexed() : geo;
-  if (g !== geo) geo.dispose();
-  const p = g.attributes.position, col = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i += 3) {
-    _ta.fromBufferAttribute(p, i); _tb.fromBufferAttribute(p, i + 1); _tc.fromBufferAttribute(p, i + 2);
-    const cx = (_ta.x + _tb.x + _tc.x) / 3, cy = (_ta.y + _tb.y + _tc.y) / 3, cz = (_ta.z + _tb.z + _tc.z) / 3;
-    _tb.sub(_ta); _tc.sub(_ta); _tn.crossVectors(_tb, _tc).normalize();
-    _c.set(fn(cx, cy, cz, _tn));
-    for (let k = 0; k < 3; k++) { col[(i + k) * 3] = _c.r; col[(i + k) * 3 + 1] = _c.g; col[(i + k) * 3 + 2] = _c.b; }
+// ---------------------------------------------------------------- costumes
+// One per golfer: (S, tint, U) => materials by name (U = the mouth's uniforms),
+// plus an optional per-frame flourish. y levels: hy head joint, sh shoulders, hip.
+const levels = S => ({ hip: S.hipY, sh: S.hipY + S.sY, hy: S.hipY + S.sY + S.neck });
+const COSTUMES = {
+  pro(S, tint, U) {
+    const { hip, sh, hy } = levels(S), A = bindArm(S, 1), polo = tint ?? 0x1f6fd0, cream = 0xfff6e2, sk = 0x9a5f3c;
+    return {
+      mats: {
+        skin: skin(S, sk, { lip: 0x8a4234, blush: 0xb0432f, rosy: 0.3, mouthOpt: { deep: 0.062, teeth: 0.024 }, marks: `
+          float jawline = smoothstep(0.16, 0.06, f.y) * step(0.0, f.y) * smoothstep(-0.02, 0.05, f.z); col = mix(col, col * ${v3(0.72, 0.74, 0.82)}, jawline * 0.55 * (0.75 + 0.25 * noise(p * 300.0)));
+          gH -= 0.002 * exp(-pow(length(f - ${v3(0, 0.05, 0.16)}) / 0.02, 2.0));` }, U),
+        shirt: drawn(polo, { rough: 0.72, fuzz: 0.35, pattern: `${PART}
+          float ax = abs(p.x), y = p.y - ${n3(hip)} + ax * 0.16 * step(ax, ${n3(S.sX)});
+          vec3 a = vec3(ax, p.yz) - ${v3(A.shoulder)}; float t = dot(a, ${v3(A.up)}) / ${n3(S.UA)}, onArm = step(${n3(S.sX + 0.01)}, ax) * step(0.18, t);
+          col *= 0.93 + 0.14 * noise(p * 9.0);
+          float chest = (1.0 - onArm);
+          col = mix(col, ${hex(cream)}, chest * band(y, 0.415, 0.03)); col = mix(col, ${hex(0xffb12e)}, chest * band(y, 0.362, 0.0095));
+          col = mix(col, ${hex(shade(polo, 0.42))}, chest * inside(y - 0.352) * 0.55);
+          col = mix(col, ${hex(cream)}, onArm * inside((0.565 - t) * 0.3)); col = mix(col, ${hex(0xffb12e)}, onArm * band(t * 0.3, 0.156, 0.0045));
+                    gH -= 0.0012 * (ridge(ax - 0.017, 0.0025) + ridge(ax, 0.001)) * step(0.0, p.z) * inside(${n3(sh - 0.15)} - p.y);
+          for (int i = 0; i < 2; i++) { float b = length(p.xy - vec2(0.0, ${n3(sh - 0.055)} - 0.05 * float(i))) - 0.0085; float bm = inside(b) * step(0.0, p.z); col = mix(col, ${hex(cream)}, bm);  }
+          // a little flag embroidered on the heart
+          vec2 e = p.xy - ${`vec2(0.125, ${n3(hip + 0.5)})`}; float em = max(band(e.x, 0.0, 0.0022) * band(e.y, 0.0, 0.021), inside(max(abs(e.y - 0.0115) - 0.0095 * (1.0 - e.x / 0.022), -e.x))) * step(0.0, p.z);
+          col = mix(col, ${hex(0xffb12e)}, em);
+          if (part == 1) { col = ${hex(cream)}; }
+          gH += 0.0005 * sin(p.x * 900.0) * sin(p.y * 900.0) * sin(p.z * 900.0 + 1.0) * close(145.0);
+          gH += 0.012 * folds(p, vec3(17.0, 7.0, 17.0)) * smoothstep(0.5, 0.1, p.y - ${n3(hip)}) + 0.008 * folds(p + 3.0, vec3(14.0));` }),
+        trousers: drawn(0xf1e6cd, { rough: 0.82, fuzz: 0.3, pattern: `
+          float ax = abs(p.x), belt = band(p.y, ${n3(hip + 0.075)}, 0.0235), below = ${n3(hip)} - p.y;
+          col *= 0.95 + 0.1 * noise(p * 12.0);
+          float crease = exp(-pow((ax - ${n3(S.legGap)}) / 0.008, 2.0)) * step(0.05, below); gH += 0.004 * crease * step(0.0, p.z);
+          gH += (0.012 * smoothstep(0.02, 0.12, below) * (1.0 - smoothstep(0.12, 0.3, below)) + 0.014 * smoothstep(0.38, 0.6, below) + 0.004) * folds(p, vec3(13.0, 21.0, 13.0));
+          gH += 0.0004 * sin(p.x * 700.0 + p.y * 700.0) * close(110.0);
+          float buckle = max(abs(p.x) - 0.033, abs(p.y - ${n3(hip + 0.075)}) - 0.025), hole = max(abs(p.x) - 0.021, abs(p.y - ${n3(hip + 0.075)}) - 0.014), gold = inside(buckle) * (1.0 - inside(hole) * (1.0 - band(p.y, ${n3(hip + 0.075)}, 0.003))) * step(0.0, p.z);
+          col = mix(col, ${hex(0x3a2016)} * (0.8 + 0.4 * noise(p * 60.0)), belt); gR = mix(0.82, 0.42, belt);
+          float stitch = band(abs(p.y - ${n3(hip + 0.075)}), 0.017, 0.0012) * step(0.35, fract(atan(p.x, p.z) * 14.0)); col = mix(col, ${hex(0xd9a860)}, belt * stitch * 0.8);
+          col = mix(col, ${hex(0xf2b83c)} * (0.8 + 0.5 * smoothstep(-0.02, 0.02, p.x + p.y - ${n3(hip + 0.075)})), gold); gR = mix(gR, 0.25, gold); gE += ${hex(0xf2b83c)} * gold * 0.12;` }),
+        shoes: drawn(0xfdf8ec, { rough: 0.36, fuzz: 0.12, pattern: `
+          float ax = abs(p.x) - ${n3(S.legGap)}, sole = inside(p.y - 0.0245), saddle = inside(abs(p.z - 0.05 + (p.y - 0.05) * 0.5) - 0.03);
+          col = mix(col, ${hex(0x7c3a20)} * (0.85 + 0.3 * noise(p * 50.0)), saddle * (1.0 - sole)); gH -= 0.0016 * (exp(-pow((abs(p.z - 0.05 + (p.y - 0.05) * 0.5) - 0.03) / 0.0022, 2.0)));
+          float lace = band(fract(p.z * 48.0), 0.5, 0.2) * band(ax, 0.0, 0.023) * step(0.03, p.z) * inside(p.z - 0.098) * step(0.07, p.y); col = mix(col, ${hex(0xfff8ea)}, lace); gH += 0.0022 * lace;
+          float perf = smoothstep(0.35, 0.2, length(vec2(fract(p.z * 95.0) - 0.5, (length(p - vec3(sign(p.x) * ${n3(S.legGap)}, 0.05, 0.135)) - 0.05) * 95.0))); col *= 1.0 - 0.5 * perf * step(0.1, p.z) * (1.0 - sole) * close(95.0);
+          col = mix(col, mix(${hex(0x8a5a34)}, ${hex(0x3a241a)}, inside(p.y - 0.014)), sole); gH -= 0.002 * exp(-pow((p.y - 0.0245) / 0.002, 2.0)); gR = mix(0.34, 0.8, sole);` }),
+        hair: hair(0x1c120e, 1.3, 0.004, `float edge = smoothstep(0.0, 0.05, p.y - ${n3(hy + 0.17)}); col = mix(${hex(shade(sk, 0.5))}, col, 0.45 + 0.55 * edge);`),
+        visor: drawn(0xfffaf0, { rough: 0.7, fuzz: 0.3, pattern: `
+          
+           gH -= 0.001 * ridge(p.y - ${n3(hy + 0.366)}, 0.0012); col = mix(col, ${hex(polo)}, band(p.y - p.z * 0.06, ${n3(hy + 0.366)}, 0.007));
+          gH -= 0.0008 * ridge((fract(p.z * 45.0) - 0.5) / 45.0, 0.0015) * step(0.16, p.z);` }),
+        eye: eyeball(S, 0x7a4a1e), bits: bits(S, sk, 0x1c120e),
+        glove: drawn(0xfdfaf3, { rough: 0.62, fuzz: 0.3, pattern: `
+          vec3 q = p - ${v3(A.wrist)}; float cuff = dot(q, ${v3(A.z)}); col *= 0.95 + 0.08 * noise(p * 90.0); gH += 0.001 * noise(p * vec3(60.0)) + 0.0006 * noise(p * 300.0);
+          col = mix(col, ${hex(polo)}, band(cuff, 0.012, 0.007));` }),
+      },
+    };
+  },
+
+  birdie(S, tint, U) {
+    const { hip, sh, hy } = levels(S), A = bindArm(S, 1), wool = tint ?? 0xf08fa8, sk = 0xf3c2a2, cream = 0xfff3df, hem = hip - 0.265, [ex, ey] = S.face.eye;
+    const flesh = skin(S, sk, { lip: 0xc2384a, blush: 0xf0605a, rosy: 0.5, mouthOpt: { deep: 0.05, teeth: 0.013, curl: 0.026, lipW: 0.0075 }, marks: `
+      // crow's feet, laughter lines and a powdering of rouge
+      float feet = 0.0; for (int i = 0; i < 3; i++) { float k = float(i) - 1.0; feet += ridge(f.y - ${n3(ey - 0.012)} - k * 0.35 * (f.x - ${n3(ex + 0.035)}) - k * 0.008, 0.002) * smoothstep(${n3(ex + 0.045)}, ${n3(ex + 0.055)}, f.x) * smoothstep(${n3(ex + 0.085)}, ${n3(ex + 0.06)}, f.x) * step(0.03, f.z); }
+      float laugh = ridge(length(f.xy - vec2(0.028, 0.075)) - 0.052, 0.0035) * step(0.055, f.x) * smoothstep(0.03, 0.05, f.y) * smoothstep(0.125, 0.1, f.y) * step(0.05, f.z);
+      gH -= 0.002 * feet + 0.0024 * laugh; col *= 1.0 - 0.1 * feet - 0.14 * laugh;
+      float shadow = blob(f, ${v3(ex, ey + 0.035, 0.15)}, 0.035); col = mix(col, ${hex(0x9fb6e0)}, shadow * 0.35);` }, U);
+    return {
+      wood: 0x7a3b6a,
+      mats: {
+        skin: flesh, hand: flesh,
+        cardigan: drawn(wool, { rough: 0.92, fuzz: 0.75, pattern: `
+          vec3 m = vec3(abs(p.x), p.yz), a = m - ${v3(A.shoulder)}, b = m - ${v3(A.elbow)}; float t = dot(a, ${v3(A.up)}), t2 = dot(b, ${v3(A.fo)}), y = p.y - ${n3(hip)};
+          float arm = step(${n3(S.sX + 0.045)}, m.x + max(0.0, y - 0.28) * 0.25), low = step(0.0, t2) * arm, run = mix(y, mix(t, t2 + ${n3(S.UA)}, low), arm);
+          vec3 ax = mix(${v3(A.up)}, ${v3(A.fo)}, low); float ang = mix(atan(p.x, p.z), atan(dot(mix(a, b, low), cross(ax, vec3(0, 0, 1))), p.z), arm), around = ang * mix(0.2, 0.066, arm);
+          float cuff = max(arm * inside(${n3(S.FA * 0.745)} - t2), (1.0 - arm) * inside(y - 0.068));
+          // cables twist between ribs of moss stitch
+          float lane = abs(fract(around / 0.075 + 0.5) - 0.5) * 0.075, tw = sin(run * 95.0) * 0.0085;
+          float cable = max(exp(-pow((fract(around / 0.075) * 0.075 - 0.0375 - tw) / 0.0075, 2.0)), exp(-pow((fract(around / 0.075) * 0.075 - 0.0375 + tw) / 0.0075, 2.0)) * (0.75 + 0.25 * sin(run * 190.0)));
+          float stitch = abs(sin(around * 520.0 + sin(run * 520.0) * 0.6)) * abs(sin(run * 420.0)), rib = pow(abs(sin(around * 210.0)), 0.7);
+          float front = step(0.0, p.z) * (1.0 - arm), plk = inside(abs(p.x) - 0.024) * front * inside(${n3(hip + 0.03)} - p.y);
+          float relief = mix(mix(0.0042 * cable * (1.0 - plk) + 0.0011 * stitch * close(85.0), 0.0032 * rib, cuff), 0.002 * abs(sin(p.y * 330.0)), plk);
+          gH += relief + 0.006 * folds(p, vec3(15.0, 9.0, 15.0));
+          col *= mix(0.8 + 0.24 * cable + 0.08 * stitch, 0.8 + 0.25 * rib, cuff);
+          col = mix(col, ${hex(shade(wool, 0.72))} * (0.85 + 0.2 * rib), cuff); col = mix(col, ${hex(cream)} * (0.88 + 0.12 * abs(sin(p.y * 330.0))), plk);
+          float neck = inside(${n3(sh + 0.012)} - p.y - max(0.0, p.z) * 0.33) * inside(length(p.xz) - 0.115); col = mix(col, ${hex(cream)}, neck);
+          // roses on the pockets
+          vec2 r = vec2(m.x - 0.128, y - 0.165); float q = length(r), pet = inside(q - 0.0165 - 0.0035 * cos(atan(r.y, r.x) * 5.0)) * front; float leaf = inside(length(vec2(abs(r.x) - 0.021, r.y + 0.012) * vec2(0.8, 1.4)) - 0.0115) * front;
+          col = mix(col, ${hex(0x5f9a5a)}, leaf); col = mix(col, ${hex(0xd8405a)} * (0.75 + 0.4 * abs(sin(q * 420.0 + atan(r.y, r.x)))), pet); gH += 0.0025 * smoothstep(0.018, 0.008, q) * front;` }),
+        skirt: drawn(0x6b4a86, { rough: 0.88, fuzz: 0.45, pattern: `
+          float an = atan(p.x, p.z), pl = an / 6.28318 * 22.0, fp = fract(pl), y = p.y - ${n3(hem)};
+          vec2 q = vec2(an / 6.28318 * 11.0, y / 0.115); vec2 g = abs(fract(q) - 0.5), wq = fwidth(vec2(p.y / 0.115)) + 0.01;
+          float weave = 0.5 + 0.5 * sin((p.y + an * 0.24) * 900.0); weave = mix(0.5, weave, close(145.0));
+          float bx = smoothstep(0.26, 0.27, g.x), by = smoothstep(0.26, 0.27, g.y);
+          col = mix(col, ${hex(0xb78fd0)}, bx * 0.5 * (0.7 + 0.6 * weave)); col = mix(col, ${hex(0x3c2a58)}, by * 0.5 * (1.3 - 0.6 * weave));
+          float lx = smoothstep(0.035, 0.022, abs(g.x - 0.13)), ly = smoothstep(0.035, 0.022, abs(g.y - 0.13));
+          col = mix(col, ${hex(0xf4c85a)}, max(lx, ly) * 0.85); col = mix(col, ${hex(0xe04a5a)}, max(smoothstep(0.03, 0.015, g.x), smoothstep(0.03, 0.015, g.y)) * 0.7);
+          float deep = smoothstep(0.0, 0.1, ${n3(hip - 0.02)} - p.y); gH += 0.011 * deep * (smoothstep(0.0, 0.85, fp) - smoothstep(0.88, 1.0, fp)); col *= 1.0 - 0.35 * deep * smoothstep(0.86, 0.97, fp);
+          gH += 0.002 * ridge(y - 0.012, 0.002);` }),
+        legs: drawn(0xffffff, { rough: 0.8, fuzz: 0.35, pattern: `
+          float ax = abs(p.x) - ${n3(S.legGap)}, sock = inside(p.y - 0.152), shoe = inside(p.y - 0.082 + step(0.03, p.z) * -0.03 + (0.03 - p.z) * step(p.z, 0.03) * 0.15), sole = inside(p.y - 0.0225);
+          col = ${hex(0xdba98a)} * (0.92 + 0.1 * noise(p * 40.0)); gH += 0.002 * noise(p * vec3(30.0, 60.0, 30.0));
+          float rib = abs(sin(atan(ax, p.z) * 13.0)); col = mix(col, ${hex(0xfff6e8)} * (0.8 + 0.2 * rib), sock); gH += 0.002 * rib * sock * (1.0 - shoe);
+          col = mix(col, ${hex(0xd23a48)}, shoe); gR = mix(0.8, 0.28, shoe); float bow = shoe * step(0.076, p.y) * step(0.04, p.z); col = mix(col, ${hex(cream)}, bow * 0.95);
+          col = mix(col, ${hex(0x6a3a26)}, sole); gR = mix(gR, 0.8, sole); gH -= 0.0012 * ridge(p.y - 0.0225, 0.002);` }),
+        hair: hair(0xd8d2ec, 0.8, 0.0035, `col = mix(${hex(0x9d92c4)}, col, 0.35 + 0.65 * vTint.a);`),
+        trim: drawn(0xffffff, { rough: 0.2, fuzz: 0.12, pattern: `${PART}
+          if (part == 1) { col = ${hex(0xe02a30)}; gE += ${hex(0xff5040)} * 0.04; gR = 0.16; } else if (part == 2) { float fr = clamp(dot(normalize(vViewPosition), normalize(vNormal)), 0.0, 1.0); col = mix(${hex(0xf0c8d8)}, ${hex(0xfffaf0)}, fr); gE += vec3(0.05); gR = 0.22; }
+          else { col = ${hex(0xc83a56)}; gR = 0.3; vec2 h = abs(vec2(p.x, fract((p.y - ${n3(hip + 0.225)}) / 0.075 + 0.5) * 0.075 - 0.0375)) - 0.0042; col *= 1.0 - 0.7 * inside(length(h) - 0.0018); }` }),
+        eye: eyeball(S, 0x3f8f78, { r: 0.6, pupil: 0.28 }), bits: bits(S, sk, 0xb9b0d6, `if (part == 0) { col = mix(${hex(sk)} * 0.86, ${hex(0x8fa8dc)}, 0.45 * step(${n3(hy + ey)}, p.y)); }`),
+      },
+    };
+  },
+
+  kid(S, tint, U) {
+    const { hip, sh, hy } = levels(S), A = bindArm(S, 1), team = tint ?? 0xe2402f, sk = 0xe9a878, knee = hip - S.TL, [ex, ey] = S.face.eye, ginger = 0xc85a22;
+    const flesh = skin(S, sk, { lip: 0xb5543f, blush: 0xe2553a, rosy: 0.5, mouthOpt: { deep: 0.055, teeth: 0.0165, gap: 0.0045, curl: 0.03, lipW: 0.0055 }, marks: `
+      // freckles over the nose and cheeks
+      vec2 fq = f.xy * 95.0; vec2 fi = floor(fq); float fh = hash3(vec3(fi, sign(p.x))), fz = blob(f, ${v3(ex * 0.9, 0.105, 0.14)}, 0.052) * step(0.05, f.z);
+      float fd = length(fract(fq) - 0.5 - 0.25 * vec2(sin(fh * 40.0), cos(fh * 57.0))); col = mix(col, ${hex(0xa8552c)}, smoothstep(0.27, 0.14, fd) * step(0.4, fh) * smoothstep(0.25, 0.6, fz) * 0.75 * close(60.0));
+      // scabby knees: a graze on one, crossed plasters on the other
+      vec3 k = p - vec3(sign(p.x) * ${n3(S.legGap)}, ${n3(knee)}, 0.05); float leg = step(p.y, ${n3(hip - 0.05)}) * step(abs(k.y), 0.06) * step(0.0, p.z);
+      col = mix(col, ${hex(0xd8604a)}, leg * 0.45 * exp(-dot(k.xy, k.xy) * 1400.0));
+      float gz = leg * step(p.x, 0.0) * inside(length(k.xy * vec2(1.0, 1.35)) - 0.0145 - 0.005 * noise(p * 130.0)); col = mix(col, ${hex(0x7c2018)} * (0.7 + 0.6 * noise(p * 260.0)), gz * 0.9); gH += gz * 0.002 * noise(p * 200.0);
+      vec2 r = mat2(0.8, 0.6, -0.6, 0.8) * k.xy, r2 = vec2(-r.y, r.x); float pd = min(max(abs(r.x) - 0.027, abs(r.y) - 0.0085), max(abs(r2.x) - 0.027, abs(r2.y) - 0.0085)), pl = leg * step(0.0, p.x) * inside(pd);
+      col = mix(col, ${hex(0xf6d2a0)} * (1.0 - 0.18 * smoothstep(0.35, 0.2, length(fract(k.xy * 160.0) - 0.5)) * close(160.0)), pl); gH += 0.0016 * pl * smoothstep(0.0, -0.003, pd);` }, U);
+    return {
+      wood: 0x2d5f9e,
+      mats: {
+        skin: flesh, hand: flesh,
+        tee: drawn(0xffc53a, { rough: 0.85, fuzz: 0.4, pattern: `
+          vec3 a = vec3(abs(p.x), p.yz) - ${v3(A.shoulder)}; float t = dot(a, ${v3(A.up)}) / ${n3(S.UA)}, arm = step(${n3(S.sX + 0.012)}, abs(p.x)) * step(0.2, t), y = p.y - ${n3(hip)};
+          float str = band(fract(y / 0.062 + 0.18), 0.5, 0.2) * (1.0 - arm) * step(y, 0.225) * step(0.022, y) + arm * band(t, 0.55, 0.11); col = mix(col, ${hex(team)}, clamp(str, 0.0, 1.0));
+          col = mix(col, ${hex(team)}, inside(${n3(sh + 0.0105)} - p.y + p.z * -0.18) * inside(length(p.xz) - 0.074)); gH -= 0.001 * (ridge(y - 0.026, 0.002) + arm * ridge((t - 0.58) * 0.18, 0.002));
+          gH += 0.013 * folds(p, vec3(16.0, 9.0, 16.0)); col *= 0.94 + 0.1 * noise(p * 14.0);
+          float mud = smoothstep(0.62, 0.72, noise(p * 26.0 + 3.0)) * blob(p, ${v3(-0.06, hip + 0.075, 0.11)}, 0.045); col = mix(col, ${hex(0x7a5a34)}, mud * 0.7);` }),
+        shorts: drawn(0x4877b8, { rough: 0.9, fuzz: 0.3, pattern: `
+          float ax = abs(p.x), side = abs(ax - ${n3(S.legGap + 0.004)}), y = p.y - ${n3(knee)}; col *= 0.85 + 0.25 * noise(p * vec3(90.0, 30.0, 90.0)) ;
+          float tw = sin((p.x + p.y + p.z) * 1100.0); gH += 0.0004 * tw * close(180.0); gH += 0.012 * folds(p, vec3(15.0, 12.0, 15.0));
+          col = mix(col, ${hex(0x86acd8)}, inside(y - 0.05)); float st = ridge(y - 0.056, 0.0014) + ridge(ax - 0.004, 0.0014) * step(0.0, p.z) * step(${n3(hip - 0.07 - knee)}, y); gH -= 0.0014 * st; col = mix(col, ${hex(0xf0b050)}, clamp(st, 0.0, 1.0) * step(0.4, fract(atan(p.x, p.z) * 30.0 + p.y * 90.0)) * close(90.0) * 0.8);
+          float pk = ridge(p.y - ${n3(knee + 0.118)}, 0.0016) * step(${n3(S.legGap + 0.05)}, ax); gH -= 0.002 * pk; col *= 1.0 - 0.35 * pk;` }),
+        shoes: drawn(0xffffff, { rough: 0.6, fuzz: 0.25, pattern: `${PART} float ax = p.x - sign(p.x) * ${n3(S.legGap)};
+          if (part == 1) { float rib = abs(sin(atan(ax, p.z) * 14.0)); col = ${hex(0xfbf8f0)} * (0.82 + 0.18 * rib); gH += 0.002 * rib; col = mix(col, ${hex(team)}, step(0.0, p.x) * (band(p.y, 0.142, 0.005) + band(p.y, 0.126, 0.005))); }
+          else if (part == 0) { col = ${hex(team)} * (0.9 + 0.2 * noise(p * 60.0)); float toe = inside(0.118 - p.z); col = mix(col, ${hex(0xfaf6ea)}, toe); gH -= 0.0014 * ridge(p.z - 0.118, 0.002);
+            float lace = step(0.02, p.z) * inside(p.z - 0.088) * step(0.062, p.y) * inside(abs(ax) - 0.024) * band(fract(p.z * 58.0), 0.5, 0.22); col = mix(col, ${hex(0xfaf6ea)}, lace);
+            float star = length(p.yz - vec2(0.062, 0.0)) - 0.0165; col = mix(col, ${hex(0xfaf6ea)}, inside(star)); col = mix(col, ${hex(team)}, inside(abs(star + 0.005) - 0.0014)); gR = 0.75; }
+          else { col = ${hex(0xf6f0e0)}; col = mix(col, ${hex(team)}, band(p.y, 0.0215, 0.003)); gH -= 0.0012 * abs(sin(p.z * 420.0)) * step(0.115, p.z); gR = 0.6; }
+          col *= 1.0 - 0.3 * smoothstep(0.5, 0.75, noise(p * 34.0)) * smoothstep(0.07, 0.0, p.y);` }),
+        cap: drawn(team, { rough: 0.8, fuzz: 0.35, pattern: `
+          vec3 c = p - ${v3(0, hy + 0.262, -0.002)}; float an = atan(c.x, c.z) - 0.3, brim = inside(0.176 - length(c.xz)) * inside(c.y - 0.03), pan = abs(fract(an / 6.28318 * 6.0) - 0.5) * 6.28318 / 6.0 * max(0.02, length(c.xz));
+          float seam = ridge(0.5236 * max(0.02, length(c.xz)) - pan, 0.0022) * (1.0 - brim); gH -= 0.0026 * seam; col *= 1.0 - 0.25 * seam;
+          float fr = step(abs(an), 0.5236) * (1.0 - brim); col = mix(col, ${hex(0xfff6e4)}, fr);
+          vec2 e = vec2(an * 0.17, c.y - 0.066); float bd = length(e) - 0.034; col = mix(col, ${hex(team)}, fr * inside(bd)); col = mix(col, ${hex(0xfff6e4)}, fr * inside(max(bd + 0.005, 0.24 - length(fract(e * 95.0) - 0.5) - 0.0)) );
+          for (int i = 1; i < 4; i++) gH -= 0.0009 * brim * ridge(length(c.xz) - 0.19 - float(i) * 0.024, 0.0014);
+          col = mix(col, ${hex(0xfff6e4)}, inside(length(p.xz - vec2(0.0, -0.002)) - 0.021) * step(0.13, c.y)); gH += 0.004 * folds(p, vec3(13.0)); col *= 0.93 + 0.12 * noise(p * 12.0);` }),
+        bag: drawn(0xffffff, { rough: 0.5, fuzz: 0.2, pattern: `${PART} vec3 b = p - ${v3(S.extra.bag[1])}; float h = dot(b, ${v3([0.479, 0.869, -0.14].map(v => v / 1.0022))});
+          if (part == 0) { col = ${hex(team)} * (0.86 + 0.2 * noise(p * 18.0)); gH += 0.006 * folds(p, vec3(11.0)) + 0.0006 * noise(p * 190.0); float zip = ridge(abs(h + 0.13) - 0.1, 0.002) * step(b.z, -0.05); gH -= 0.002 * zip; col = mix(col, ${hex(0xe8c060)}, zip * 0.8 * step(0.3, fract(b.x * 160.0)));
+            col = mix(col, ${hex(0xfdf4e2)}, band(h, 0.31, 0.012) + band(h, 0.335, 0.004)); gR = 0.42; }
+          else if (part == 1) { col = ${hex(0xfaf0dc)} * (0.92 + 0.1 * noise(p * 40.0)); gH -= 0.001 * ridge(h - 0.375, 0.002); gR = 0.55; }
+          else if (part == 2) { col = ${hex(0x4a2c1c)} * (0.8 + 0.4 * noise(p * 50.0)); gH += 0.0008 * noise(p * 160.0); gR = 0.5; }
+          else if (part == 3) { col = ${hex(0xd4dae2)}; gR = 0.2; gE += vec3(0.02); }
+          else { vec3 w = part == 4 ? ${hex(0x2f8fe8)} : part == 5 ? ${hex(0xffd23c)} : ${hex(0x3fb868)}; float pom = step(${n3(0.555)}, h); float yarn = noise(p * 85.0) * 0.6 + noise(p * 190.0) * 0.4, rib = band(fract(h * 21.0), 0.5, 0.25);
+            col = mix(mix(w, ${hex(0xfff6e4)}, rib), w * (0.6 + 0.7 * yarn), pom); gH += pom * 0.011 * yarn + (1.0 - pom) * 0.0012 * abs(sin(h * 500.0)); gR = 0.95; }` }),
+        eye: eyeball(S, 0x4a9a4a, { r: 0.6, pupil: 0.32 }),
+        bits: bits(S, sk, ginger, `if (part == 1) { float st = noise(p * vec3(120.0, 34.0, 120.0)); col = ${hex(ginger)} * (0.62 + 0.75 * st); gH += 0.004 * st * close(120.0); }`),
+      },
+      // the bag lags and bounces behind the kid, and the headcovers bounce on the bag
+      extra(U, t, mode, ph) {
+        const { bag, pomA, pomB, pomC } = U.nodes, run = mode === 'run', cheer = mode === 'cheer';
+        bag.rotation.set(run ? -0.06 - 0.08 * Math.abs(Math.cos(ph)) : cheer ? -0.06 * U._air : 0, 0, run ? 0.12 * Math.sin(ph) : cheer ? 0.1 * Math.sin(t * 9) : 0.01 * Math.sin(t * 1.3));
+        [pomA, pomB, pomC].forEach((n, i) => { const y = run ? 0.16 * Math.sin(ph * 2 + i) : cheer ? 0.25 * U._air * (1 + i * 0.3) * Math.sin(t * 8 + i) : 0.03 * Math.sin(t * 1.7 + i); n.rotation.set(y, 0, y * (i - 1)); });
+      },
+    };
+  },
+
+  bogey(S, tint, U) {
+    const { hip, sh, hy } = levels(S), silk = tint ?? 0xa52a38, sk = 0xf4c4a6, ginger = 0xc0601f, leg = S.legGap, knee = hip - S.TL, but = hip + 0.185, [ex, ey] = S.face.eye;
+    const flesh = skin(S, sk, { lip: 0xb0584c, blush: 0xdc4a3a, rosy: 0.62, mouthOpt: { deep: 0.03, teeth: 0.011, curl: 0.008, lipW: 0.005 }, marks: `
+      col = mix(col, ${hex(0xdc4a3a)}, 0.45 * blob(f, ${v3(0, 0.165, 0.19)}, 0.034));
+      float bag = ridge(length((f.xy - ${`vec2(${n3(ex)}, ${n3(ey + 0.012)})`}) * vec2(0.85, 1.0)) - 0.052, 0.003) * step(f.y, ${n3(ey - 0.012)}) * step(0.03, f.z); gH -= 0.002 * bag; col *= 1.0 - 0.14 * bag;
+      gH -= 0.0016 * (ridge(f.y - 0.325 - 0.12 * f.x * f.x * 8.0, 0.0022) + ridge(f.y - 0.342 - 0.1 * f.x * f.x * 8.0, 0.0022)) * step(0.05, f.z) * step(f.x, 0.06);` }, U);
+    const lace = `float lc = step(0.012, p.z) * inside(p.z - 0.094) * step(0.07, p.y) * inside(abs(ax) - 0.019) * band(fract(p.z * 60.0), 0.5, 0.17);`;
+    return {
+      wood: 0x5a2c16,
+      mats: {
+        skin: flesh, hand: flesh,
+        tweed: drawn(0xa58a52, { rough: 0.92, fuzz: 0.5, pattern: `
+          vec3 m = vec3(abs(p.x), p.yz); float head = step(${n3(hy + 0.3)}, p.y), below = step(p.y, ${n3(hip - 0.05)});
+          vec2 q = mix(vec2(atan(p.x, p.z) * 0.15, p.y), vec2(atan(m.x - ${n3(leg)}, p.z) * 0.1, p.y), below); 
+          vec3 a = m - ${v3(bindArm(S, 1).shoulder)}; float t = dot(a, ${v3(bindArm(S, 1).up)}), arm = step(${n3(S.sX + 0.02)}, m.x) * step(0.03, t) * (1.0 - head) * step(${n3(hip + 0.02)}, p.y); q = mix(q, vec2(atan(dot(a, cross(${v3(bindArm(S, 1).up)}, vec3(0, 0, 1))), p.z) * 0.06, t), arm); q = mix(q, p.xz + vec2(0.0, 0.02), head);
+          // herringbone, flecks and a windowpane check
+          float hb = abs(fract(q.x * 38.0) - 0.5) * 2.0, wv = 0.5 + 0.5 * sin((q.y * 62.0 + hb * 1.6) * 6.28318); wv = mix(0.5, wv, close(62.0));
+          col *= 0.72 + 0.5 * wv; col = mix(col, ${hex(0x59683a)}, 0.35 * noise(vec3(q * 30.0, 1.0))); float fl = hash3(floor(p * 260.0)); col = mix(col, ${hex(0xe8d8a8)}, step(0.965, fl) * 0.5 * close(130.0)); col = mix(col, ${hex(0x4a2f1a)}, step(fl, 0.03) * 0.5 * close(130.0));
+          vec2 g = (abs(fract(q / vec2(0.0785, 0.082)) - 0.5) - 0.5) * 0.08; float win = max(inside(abs(g.x) - 0.0021), inside(abs(g.y) - 0.0021)), win2 = max(inside(abs(abs(g.x) - 0.0075) - 0.001), inside(abs(abs(g.y) - 0.0075) - 0.001));
+          col = mix(col, ${hex(silk)}, win * 0.8); col = mix(col, ${hex(0xf0d890)}, win2 * 0.35);
+          gH += 0.0006 * wv * close(62.0) + 0.0005 * noise(p * 330.0);
+          float body = (1.0 - head) * (1.0 - below); gH += 0.011 * folds(p, vec3(13.0, 9.0, 13.0)) * (1.0 - head) + 0.012 * below * folds(p, vec3(18.0, 5.0, 18.0)) * smoothstep(${n3(knee + 0.12)}, ${n3(knee - 0.06)}, p.y);
+          // suede elbow patches and the back seam
+          vec3 el = m - ${v3(bindArm(S, 1).elbow)}; float patchd = length(el * vec3(1.0, 0.8, 1.0) - vec3(0.02, 0.0, -0.03)) - 0.052; float pm = inside(patchd) * step(p.z, 0.02) * body; col = mix(col, ${hex(0x6b4226)} * (0.85 + 0.3 * noise(p * 120.0)), pm); gH -= 0.0014 * body * ridge(patchd + 0.005, 0.0016) * step(p.z, 0.02);
+          gH -= 0.002 * body * ridge(p.x, 0.002) * step(p.z, -0.02); col *= 1.0 - 0.3 * below * inside(p.y - ${n3(knee - 0.094)});
+          float pk = ridge(max(abs(p.y - ${n3(hy + 0.4)}), 0.0), 0.002) * 0.0; gH += pk;` }),
+        vest: drawn(0xffffff, { rough: 0.5, fuzz: 0.3, pattern: `${PART} float y = p.y - ${n3(but)};
+          if (part == 0) { vec2 q = vec2(p.x, p.y); vec2 g = fract(vec2(q.x + q.y, q.x - q.y) * 30.0) - 0.5; float dm = smoothstep(0.5, 0.42, max(abs(g.x), abs(g.y))), pip = inside((length(g) - 0.16) / 30.0); col = ${hex(silk)} * (0.78 + 0.26 * dm); col = mix(col, ${hex(0xf0c860)}, pip * 0.75); gH += 0.0012 * dm;
+            gH -= 0.002 * ridge(p.x - 0.012, 0.0016); gR = 0.42; }
+          else if (part == 1) { col = ${hex(0xfffaf0)}; gH -= 0.0012 * ridge(p.x, 0.0014); gR = 0.7; }
+          else { col = ${hex(silk)}; float dot1 = length(fract(p.xy * 62.0) - 0.5) - 0.2; col = mix(col, ${hex(0xfff4dc)}, inside(dot1 / 62.0)); gH += 0.004 * noise(vec3(p.x * 30.0, p.y * 130.0, 1.0)); gR = 0.35; }` }),
+        shoes: drawn(0xffffff, { rough: 0.7, fuzz: 0.25, pattern: `${PART} float ax = p.x - sign(p.x) * ${n3(leg)};
+          if (part == 0) { vec2 q = vec2(atan(ax, p.z) / 6.28318 * 5.0, (p.y - ${n3(knee)}) / 0.092), g = abs(fract(q) - 0.5); float d = g.x + g.y - 0.44, ln = abs(fract(q.x + q.y + 0.5) - 0.5), l2 = abs(fract(q.x - q.y + 0.5) - 0.5);
+            col = ${hex(0xf0e2c0)}; col = mix(col, mix(${hex(silk)}, ${hex(0x3f6b48)}, step(0.5, fract(floor(q.x) * 0.5))), inside(d * 0.06)); float wire = smoothstep(0.035, 0.018, min(ln, l2)); col = mix(col, ${hex(0x2a2a3a)}, wire * 0.75 * close(30.0)); float kn = abs(sin(q.x * 62.0)) * abs(sin(p.y * 520.0)); gH += 0.0009 * kn * close(90.0); col *= 0.9 + 0.12 * kn; gR = 0.9; }
+          else if (part == 1) { float rib = abs(sin(atan(ax, p.z) * 18.0)); col = ${hex(silk)} * (0.72 + 0.35 * rib); gH += 0.0024 * rib; gR = 0.92; }
+          else if (part == 2) { float w = 0.012 * abs(sin(ax * 70.0)), toe = inside(0.118 + w - p.z), heel = inside(p.z + 0.012 - (p.y - 0.05) * 0.4); col = ${hex(0x6e3a1e)}; col = mix(${hex(0xf4ead4)}, ${hex(0x5a2c16)} * (0.85 + 0.4 * noise(p * 30.0)), max(toe, heel));
+            float pf = length(vec2(fract(ax * 150.0) - 0.5, (p.z - 0.124 - w) * 150.0)); col *= 1.0 - 0.75 * smoothstep(0.38, 0.22, pf) * close(110.0); gH -= 0.0014 * (ridge(p.z - 0.118 - w, 0.0016) + ridge(p.z + 0.012 - (p.y - 0.05) * 0.4, 0.0016)); ${lace} col = mix(col, ${hex(0x3a1c10)}, lc); gR = 0.26; }
+          else { col = ${hex(0x2a1810)}; gR = 0.7; }` }),
+        gold: drawn(0xf2bc48, { rough: 0.22, metal: 0.35, fuzz: 0.2, pattern: `col = diffuseColor.rgb; gE += ${hex(0xf2a830)} * 0.1; gH += 0.0014 * abs(sin(p.x * 520.0)) * step(p.y, ${n3(but + 0.118)}) * step(${n3(but + 0.06)}, p.y) * step(0.002, p.x) * close(80.0);` }),
+        eye: eyeball(S, 0x4a86c0, { r: 0.58, pupil: 0.24 }),
+        bits: bits(S, sk, ginger, `if (part == 1) { float st = noise(vec3(p.x * 46.0, p.y * 210.0, p.z * 90.0)); col = ${hex(ginger)} * (0.6 + 0.8 * st); gH += 0.0045 * st * close(130.0); }`),
+      },
+      // a twitch of disdain now and then, and the moustache bristles with it
+      extra(U, t, mode) {
+        const tw = (t % 4.3) < 0.3 ? Math.sin((t % 4.3) / 0.3 * Math.PI) : 0, { tash, browR } = U.nodes, h = 0.12 * tw + 0.14 * U._huff;
+        browR.position.y += 0.012 * tw + 0.007; browR.rotation.z += 0.12;
+        tash.scale.set(1 + 0.6 * h, 1 + h, 1); tash.rotation.z = mode === 'sulk' ? 0.08 * Math.sin(t * 13) * U._huff : 0.05 * tw;
+        tash.rotation.x = mode === 'run' ? 0.1 * Math.sin(U._phase * 2) : 0;
+      },
+    };
+  },
+
+  mascot(S, tint, U) {
+    const { hip, sh, hy } = levels(S), A = bindArm(S, 1), jersey = tint ?? 0xf2641f, sk = 0xd9956a, knee = hip - S.TL, [ex, ey, ez] = S.face.eye, white = 0xfffaf0;
+    return {
+      wood: 0x2a7a4a,
+      mats: {
+        ball: drawn(0xfbf9f2, { rough: 0.32, fuzz: 0.25, declare: `
+          // nearest point of an evenly wound sphere (Keinert et al. 2015): the dimples
+          float dimple(vec3 n, float N) { const float PHI = 1.6180339887, TAU = 6.2831853; float ph = min(atan(n.y, n.x), 3.14159), c = n.z, k = max(2.0, floor(log(N * 3.14159 * 2.2360679 * (1.0 - c * c)) / log(PHI + 1.0)));
+            float Fk = pow(PHI, k) / 2.2360679; vec2 F = vec2(floor(Fk + 0.5), floor(Fk * PHI + 0.5)), ka = 2.0 * F / N, kb = TAU * (fract((F + 1.0) * PHI) - (PHI - 1.0)); mat2 iB = mat2(ka.y, -ka.x, kb.y, -kb.x) / (ka.y * kb.x - ka.x * kb.y);
+            vec2 cc = floor(iB * vec2(ph, c - (1.0 - 1.0 / N))); float d = 8.0;
+            for (int s = 0; s < 4; s++) { vec2 uv = vec2(float(s - 2 * (s / 2)), float(s / 2)); float i = clamp(dot(F, uv + cc), 0.0, N - 1.0), f = TAU * fract(i * PHI), ct = 1.0 - (2.0 * i + 1.0) / N, st = sqrt(1.0 - ct * ct); d = min(d, length(n - vec3(cos(f) * st, sin(f) * st, ct))); } return d; }`, pattern: `
+          vec3 c = p - ${v3(0, hy + 0.39, 0.01)}; float R = length(c); vec3 n = normalize(c).xzy; float d = dimple(n, 190.0), onBall = smoothstep(0.392, 0.396, R) * step(R, 0.4035);
+          float dent = max(0.0, 1.0 - d * d * 95.0); dent *= dent * 0.5 + 0.5; gH -= 0.013 * dent * onBall; col *= 1.0 - 0.1 * dent * onBall;
+          float in1 = step(R, 0.391) * step(0.0, c.z); col = mix(col, ${hex(0x3a1016)}, in1);
+          vec2 mq = vec2(c.x / 0.205, p.y - ${n3(hy + 0.315)}); float md = max(mq.y - 0.05 * mq.x * mq.x, -0.17 * sqrt(max(0.0, 1.0 - mq.x * mq.x)) - mq.y); float lip = max(inside(0.4035 - R), inside(md - 0.012) * step(0.365, R) * step(abs(mq.x), 1.08)); col = mix(col, ${hex(0xd8323a)}, lip * step(0.2, c.z)); gR = mix(0.3, 0.45, lip);
+          col = mix(col, ${hex(0xff8a7a)}, 0.6 * onBall * smoothstep(0.075, 0.05, length(vec3(abs(c.x), c.yz) - ${v3(0.262, -0.045, 0.296)})));
+          float seam = ridge(c.z + 0.02, 0.002) * onBall; gH -= 0.002 * seam; col *= 1.0 - 0.2 * seam; col *= 0.95 + 0.07 * noise(p * 7.0);` }),
+        skin: skin(S, sk, { blush: 0xe0482e, rosy: 0.75, marks: `
+          // it is very hot in there
+          vec2 dq = vec2(f.x, f.y - 0.262) * vec2(42.0, 30.0) + 0.5; float dh = hash3(vec3(floor(dq), sign(p.x))), dr = length((fract(dq) - 0.5) * vec2(1.0, 0.75 + 0.3 * step(0.0, 0.5 - fract(dq.y)))) - 0.2 * dh - 0.06; float wet = inside(dr / 36.0) * step(0.35, dh) * step(0.262, f.y) * step(0.1, f.z);
+          col = mix(col, col * 1.25 + 0.05, wet); gH += 0.003 * wet * smoothstep(0.0, -0.18, dr); gR = mix(0.36, 0.06, wet);
+          float hairs = step(p.y, ${n3(sh - 0.06)}) * smoothstep(0.62, 0.8, noise(p * vec3(210.0, 70.0, 210.0))); col *= 1.0 - 0.3 * hairs * close(120.0); if (p.y > ${n3(sh)}) { gE += col * 0.1; }` }, U),
+        kit: drawn(jersey, { rough: 0.7, fuzz: 0.35, pattern: `
+          vec3 m = vec3(abs(p.x), p.yz), a = m - ${v3(A.shoulder)}; float t = dot(a, ${v3(A.up)}) / ${n3(S.UA)}, arm = step(${n3(S.sX + 0.035)}, m.x) * step(0.15, t) * step(${n3(hip + 0.05)}, p.y), y = p.y - ${n3(hip)};
+          float shorts = inside(y - 0.055) * (1.0 - arm), tights = inside(p.y - ${n3(knee + 0.082)}); float ax = m.x - ${n3(S.legGap)};
+          col = mix(col, ${hex(white)}, (1.0 - arm) * inside(${n3(sh - 0.085)} - p.y + m.x * 0.12) + arm * (band(t, 0.45, 0.035) + band(t, 0.58, 0.035)));
+          col = mix(col, ${hex(shade(jersey, 0.45))}, band(y, 0.064, 0.0075) * (1.0 - arm));
+          // number 18, front and back
+          vec2 q = vec2(p.x * sign(p.z), y - 0.165) / 0.062; float one = min(max(abs(q.x + 0.62) - 0.17, abs(q.y) - 0.82), length(max(abs(q - vec2(-0.86, 0.52)) - vec2(0.12, 0.1), 0.0)) - 0.06), top8 = abs(length((q - vec2(0.42, 0.4)) * vec2(1.0, 1.05)) - 0.29) - 0.15, bot8 = abs(length((q - vec2(0.42, -0.36)) * vec2(0.92, 1.0)) - 0.33) - 0.16, num = min(one, min(top8, bot8)) * 0.055;
+          col = mix(col, ${hex(shade(jersey, 0.35))}, inside(num - 0.0075) * (1.0 - arm)); col = mix(col, ${hex(white)}, inside(num) * (1.0 - arm));
+          col = mix(col, ${hex(0x27407a)} * (0.95 + 0.1 * noise(p * 20.0)), shorts); col = mix(col, ${hex(white)}, shorts * max(inside(abs(p.z) - 0.014) * step(0.045, ax), inside(p.y - ${n3(knee + 0.112)})));
+          float sock = inside(p.y - ${n3(knee - 0.045)}); vec3 tight = mix(${hex(0xf6efe4)}, ${hex(white)}, 0.5); tight = mix(tight, ${hex(jersey)}, sock * band(fract(p.y / 0.052 + 0.1), 0.5, 0.25)); col = mix(col, tight, tights);
+          gH += 0.013 * folds(p, vec3(13.0, 9.0, 13.0)) * (1.0 - tights) + 0.004 * tights * folds(p, vec3(20.0, 34.0, 20.0)); gH -= 0.0014 * ridge(y - 0.055, 0.002);
+          gH += 0.0007 * smoothstep(0.3, 0.15, length(fract(p.xy * 130.0) - 0.5)) * -1.0 * close(130.0) * (1.0 - tights);
+          // damp patches under the arms and down the front
+          float damp = (1.0 - arm) * (1.0 - shorts) * smoothstep(0.35, 0.75, blob(m, ${v3(0.2, sh - 0.1, 0.0)}, 0.085) * 1.4 + 0.55 * blob(p, ${v3(0, sh - 0.06, 0.13)}, 0.07) + 0.25 * noise(p * 40.0)); col *= 1.0 - 0.32 * damp * (1.0 - tights);` }),
+        shoes: drawn(0xffffff, { rough: 0.5, fuzz: 0.2, pattern: `${PART} if (part == 0) { col = ${hex(0xe23838)}; float toe = inside(0.158 - p.z + (p.y - 0.07) * 0.3); col = mix(col, ${hex(white)}, toe); gH -= 0.0024 * ridge(p.z - 0.158 - (p.y - 0.07) * 0.3, 0.003); col = mix(col, ${hex(0xffcf40)}, inside(abs(p.z - 0.035 - (p.y - 0.06) * 0.5) - 0.012) * step(p.y, 0.1)); gR = 0.34; gH += 0.004 * folds(p, vec3(20.0)); }
+          else if (part == 1) { col = ${hex(0xfdf6e6)}; col = mix(col, ${hex(0x27407a)}, band(p.y, 0.026, 0.0045)); gR = 0.6; } else { col = ${hex(white)}; gH += 0.001 * sin((p.x + p.z) * 900.0) * close(140.0); }` }),
+        extras: drawn(0xffffff, { rough: 0.16, fuzz: 0.15, pattern: `${PART}
+          if (part == 0) { col = ${hex(0xffffff)}; gE += vec3(0.05); if (p.y < ${n3(hy)} + 0.1) { col = ${hex(jersey)}; gR = 0.8; gH += 0.001 * noise(p * 200.0); } }
+          else if (part == 1) { vec2 e = vec2(p.x - sign(p.x) * 0.128, p.y - ${n3(hy + 0.516)}); col = vec3(0.006); float gl = inside(length(e - vec2(-0.016, 0.021)) - 0.0125) + inside(length(e - vec2(0.017, -0.02)) - 0.006); gE += vec3(1.2) * gl; gR = 0.1; }
+          else if (part == 2) { col = ${hex(0xfaf6ea)}; col = mix(col, ${hex(0xffcf40)}, step(${n3(hy + 0.97)}, p.y)); gR = 0.4; }
+          else if (part == 4) { col = ${hex(0x1c1a22)}; gR = 0.5; }
+          else { col = ${hex(jersey)}; col = mix(col, ${hex(white)}, inside(length(vec2(p.x - 0.036, p.y - ${n3(hy + 0.931)})) - 0.017)); gR = 0.75; gH += 0.002 * noise(p * 60.0); }` }),
+        eye: eyeball(S, 0x5a3a1c, { r: 0.56, pupil: 0.2 }), bits: bits(S, shade(sk, 0.85), 0x2a1a12),
+        glove: drawn(0xfffdf6, { rough: 0.7, fuzz: 0.4, pattern: `
+          vec3 m = vec3(abs(p.x), p.yz), h = m - ${v3(A.palm)}; float bx = dot(h, ${v3(A.x)}), by = dot(h, ${v3(A.y)}), bz = dot(h, ${v3(A.z)}); float dart = (ridge(by, 0.0032) + ridge(by - 0.03, 0.0032) + ridge(by + 0.03, 0.0032)) * step(0.018, bx) * step(-0.055, bz) * step(bz, 0.012); gH -= 0.003 * dart; col *= 1.0 - 0.45 * dart;
+          gH += 0.003 * noise(p * 45.0) + 0.0005 * noise(p * 260.0); col = mix(col, ${hex(jersey)}, inside(bz + ${n3(S.HW * 1.06)}));` }),
+      },
+      // googly pupils: rattle when moving, drift when idle, droop when sulking
+      extra(U, t, mode) {
+        const n = U.nodes, home = U.pupHome ??= [n.pupL.position.clone(), n.pupR.position.clone()], moving = mode === 'run' || mode === 'cheer' || (mode === 'swing' && U._swingK > 0.5 && U._swingK < 0.8);
+        for (const [i, p] of [n.pupL, n.pupR].entries()) {
+          const s = i ? -1 : 1, k = moving ? t * 23 + s * 2.1 : t * 0.7 + s * 0.4, a = moving ? 0.026 : 0.01;
+          let x = Math.sin(k) * a, y = Math.cos(k * 1.3) * a;
+          if (mode === 'sulk') y -= 0.032;
+          if (mode === 'swing') { x -= 0.015; y -= 0.026; }       // eye on the ball
+          if (mode === 'idle') x += 0.026 * U._look;
+          p.position.set(home[i].x + x, home[i].y + y, home[i].z - 1.2 * (x * x + y * y) - Math.max(0, y) * 0.15);
+        }
+      },
+    };
+  },
+};
+
+// ---------------------------------------------------------------- the rig
+const PARENT = { jaw: 'head', cheekL: 'head', cheekR: 'head', eyeL: 'head', eyeR: 'head', lidL: 'head', lidR: 'head', lowL: 'head', lowR: 'head', browL: 'head', browR: 'head',
+  head: 'torso', deltL: 'torso', deltR: 'torso', upL: 'torso', upR: 'torso', foL: 'torso', foR: 'torso', handL: 'torso', handR: 'torso',
+  shinL: 'thighL', shinR: 'thighR', footL: 'shinL', footR: 'shinR' };
+const _UP = new THREE.Vector3(0, 1, 0);
+const vec = a => new THREE.Vector3(...a);
+function buildRig(S) {
+  const g = new THREE.Group(), rig = new THREE.Group(), at = bindJoints(S), n = {}; g.add(rig);
+  for (const b in at) { n[b] = new THREE.Group(); n[b].name = b; }
+  for (const b in at) {
+    const up = S.extra?.[b]?.[0] ?? PARENT[b], o = up ? at[up] : [0, 0, 0];
+    n[b].position.set(at[b][0] - o[0], at[b][1] - o[1], at[b][2] - o[2]); (up ? n[up] : rig).add(n[b]);
   }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return g;
-}
-const solid = (geo, hex) => paint(geo, () => hex);
-// Concatenate painted geometries into one (one mesh, one draw call).
-function merge(list) {
-  let n = 0; for (const g of list) n += g.attributes.position.count;
-  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3);
-  let o = 0;
-  for (const g of list) {
-    pos.set(g.attributes.position.array, o); nor.set(g.attributes.normal.array, o); col.set(g.attributes.color.array, o);
-    o += g.attributes.position.count * 3; g.dispose();
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return out;
-}
-// A capsule (Y axis, centred) with extra rings at fractions of its straight
-// part, painted by fn(f, x, z) where f runs 0 (bottom) .. 1 (top) along it.
-function capsule(r, len, rs, cuts, fn) {
-  const pts = [], h = len / 2;
-  for (let i = 0; i <= 2; i++) { const a = -Math.PI / 2 + i * Math.PI / 4; pts.push(new THREE.Vector2(Math.max(1e-4, Math.cos(a) * r), -h + Math.sin(a) * r)); }
-  for (const f of cuts) pts.push(new THREE.Vector2(r, -h + f * len));
-  for (let i = 0; i <= 2; i++) { const a = i * Math.PI / 4; pts.push(new THREE.Vector2(Math.max(1e-4, Math.cos(a) * r), h + Math.sin(a) * r)); }
-  return paint(new THREE.LatheGeometry(pts, rs), (x, y, z) => fn((y + h) / len, x, z));
-}
-// A lathe body with extra rows at the given heights, painted by fn(x, y, z, angle).
-function lathe(profile, ys, fn, segs = 12) {
-  const pts = profile.slice();
-  for (const y of ys) {
-    const i = pts.findIndex((p, j) => j < pts.length - 1 && p[1] <= y && pts[j + 1][1] > y);
-    if (i < 0) continue;
-    const a = pts[i], b = pts[i + 1], u = (y - a[1]) / (b[1] - a[1]);
-    pts.splice(i + 1, 0, [a[0] + (b[0] - a[0]) * u, y]);
-  }
-  return paint(new THREE.LatheGeometry(V2(pts), segs), (x, y, z) => fn(x, y, z, Math.atan2(x, z)));
-}
-// radius of a lathe profile at height y (to sit buttons on a chest)
-function profR(profile, y) {
-  for (let i = 0; i < profile.length - 1; i++) {
-    const a = profile[i], b = profile[i + 1];
-    if (a[1] <= y && b[1] >= y) return a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]);
-  }
-  return 0;
-}
-// An ellipsoid shoe: sole, upper, and optional toe cap / heel / saddle / stripe colours.
-function shoe(r, sx, sy, sz, c) {
-  const g = new THREE.SphereGeometry(r, 10, 8); g.scale(sx, sy, sz);
-  const hy = r * sy, hz = r * sz;
-  return paint(g, (x, y, z) => y < -0.7 * hy ? c.sole
-    : c.toe != null && z > 0.5 * hz ? c.toe
-    : c.heel != null && z < -0.55 * hz ? c.heel
-    : c.mid != null && Math.abs(z) < 0.3 * hz ? c.mid
-    : c.band != null && y < 0.15 * hy && y > -0.7 * hy && Math.abs(z) < 0.5 * hz ? c.band
-    : c.upper);
-}
-// checks for tweed: alternate two tones by row band and lathe column
-const check = (y, ang, a, b, step = 0.05) => ((Math.floor(y / step) + Math.floor((ang + Math.PI) / (Math.PI / 6) + 1e-3)) & 1) ? a : b;
-
-// argyle socks for Sir Bogey: one tiny shared canvas texture
-let _argyle = null;
-function argyle() {
-  if (_argyle) return _argyle;
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const x = c.getContext('2d');
-  x.fillStyle = '#2f7a52'; x.fillRect(0, 0, 64, 64);
-  x.fillStyle = '#e8c547';
-  x.beginPath(); x.moveTo(32, 0); x.lineTo(64, 32); x.lineTo(32, 64); x.lineTo(0, 32); x.closePath(); x.fill();
-  x.strokeStyle = '#b8323c'; x.lineWidth = 3;
-  x.beginPath(); x.moveTo(0, 0); x.lineTo(64, 64); x.moveTo(64, 0); x.lineTo(0, 64); x.stroke();
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 2);
-  return (_argyle = t);
-}
-
-// ---------------------------------------------------------------- shared rig
-function buildRig(S, M, look) {
-  const g = new THREE.Group();
-  const rig = new THREE.Group(); g.add(rig);
-
-  // legs: hip -> thigh -> knee -> shin -> ankle -> shoe
-  const legs = {};
-  for (const [s, key] of [[1, 'L'], [-1, 'R']]) {
-    const hip = new THREE.Group(); hip.position.set(s * S.legGap, S.hipY, 0); rig.add(hip);
-    const thigh = mesh(look.thighGeo, M.thigh, hip, 0, -S.TL / 2, 0);
-    const knee = new THREE.Group(); knee.position.y = -S.TL; hip.add(knee);
-    const shin = mesh((s > 0 && look.shinGeoL) || look.shinGeo, M.shin, knee, 0, -S.SL / 2, 0);
-    const ankle = new THREE.Group(); ankle.position.y = -S.SL; knee.add(ankle);
-    const shoe = mesh(look.shoeGeo, M.shoe, ankle, 0, -FOOT_H / 2, look.shoeZ ?? 0.045);
-    legs[key] = { hip, knee, ankle, thigh, shin, shoe };
-  }
-
-  // torso pivots at the hips
-  const torso = new THREE.Group(); torso.position.y = S.hipY; rig.add(torso);
-  const chest = mesh(look.torsoGeo, M.shirt, torso);
-  chest.scale.z = look.torsoZ ?? 0.78;
-  // hips (pants / skirt) follow the torso only partly, so a hunch doesn't tip the skirt
-  const hips = new THREE.Group(); hips.position.y = S.hipY; rig.add(hips);
-  const pelvis = look.pelvisGeo ? mesh(look.pelvisGeo, M.pelvis ?? M.thigh, hips, 0, look.pelvisY ?? 0, 0) : null;
-  if (pelvis && look.pelvisScale) pelvis.scale.set(...look.pelvisScale);
-  const neck = S.neck > 0.02 ? mesh(new THREE.CylinderGeometry(0.05, 0.055, S.neck + 0.06, 8), M.skin, torso, 0, S.sY + S.neck / 2, 0) : null;
-
-  // arms: two capsules each, solved to the hands every frame; chunky mitts
-  const upGeo = look.upGeo ?? cap(look.armR ?? 0.045, S.UA), foGeo = look.foGeo ?? cap(look.foR ?? 0.038, S.FA);
-  const handGeo = sph(look.handR ?? 0.05, 8, 6);
-  const mkArm = (s, handMat) => {
-    const up = mesh(upGeo, M.sleeve, torso);
-    const fo = mesh(foGeo, M.forearm ?? M.sleeve, torso);
-    const hand = mesh(handGeo, handMat, torso);
-    return { up, fo, hand, UA: S.UA, FA: S.FA, shoulder: new THREE.Vector3(s * S.sX, S.sY, 0) };
+  // arms: joints in torso space, solved to the hands every frame. Each bone's
+  // y axis runs along it, so it can stretch a little to stay on the club.
+  const arm = (s, k) => {
+    const B = bindArm(S, s), a = { s, up: n['up' + k], fo: n['fo' + k], hand: n['hand' + k], delt: n['delt' + k], shoulder: n['up' + k].position.clone(), upDir: vec(B.up), foDir: vec(B.fo) };
+    a.upQ = new THREE.Quaternion().setFromUnitVectors(_UP, a.upDir); a.foQ = new THREE.Quaternion().setFromUnitVectors(_UP, a.foDir);
+    a.handQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(vec(B.x), vec(B.y), vec(B.z))); a.handQi = a.handQ.clone().invert();
+    a.up.quaternion.copy(a.upQ); a.fo.quaternion.copy(a.foQ); a.hand.quaternion.copy(a.handQ);
+    return a;
   };
-  const armL = mkArm(1, M.handL ?? M.hand), armR = mkArm(-1, M.hand);
-
-  // head: pivot at the top of the neck
-  const head = new THREE.Group(); head.position.set(0, S.sY + S.neck, 0.01); head.scale.setScalar(S.headS); torso.add(head);
-
-  // the club: pivot = top of the grip, shaft along -Y, iron head at -club
+  const leg = k => ({ hip: n['thigh' + k], knee: n['shin' + k], ankle: n['foot' + k] });
   const club = new THREE.Group(); rig.add(club);
-  mesh(new THREE.CylinderGeometry(0.017, 0.015, 0.24, 8), M.grip, club, 0, -0.12, 0);
-  mesh(new THREE.CylinderGeometry(0.0105, 0.011, S.club - 0.24, 6), M.steel, club, 0, -0.24 - (S.club - 0.24) / 2, 0);
-  const clubHead = mesh(new THREE.BoxGeometry(0.1, 0.05, 0.028), M.steel, club, -0.036, -S.club, 0);
-
-  return { g, rig, torso, hips, chest, pelvis, neck, head, armL, armR, club, clubHead, legL: legs.L, legR: legs.R };
+  return { g, rig, nodes: n, torso: n.torso, hips: n.hips, spine: n.spine, head: n.head, armL: arm(1, 'L'), armR: arm(-1, 'R'), legL: leg('L'), legR: leg('R'), club };
 }
+
+// The club: pivot = top of the grip, shaft along -Y, face toward +Z, a persimmon
+// head at -club whose face sits just behind the ball's middle. Shared per length.
+const clubs = new Map();
+function clubGeo(len) {
+  if (clubs.has(len)) return clubs.get(len);
+  const shaft = new THREE.LatheGeometry([[0.0001, 0.004], [0.013, 0.003], [0.0175, -0.004], [0.0165, -0.03], [0.0135, -0.262], [0.0125, -0.27], [0.0088, -0.272], [0.0078, -len + 0.06], [0.0105, -len + 0.058], [0.0125, -len + 0.02], [0.0125, -len]].map(p => new THREE.Vector2(...p)).reverse(), 12);
+  const head = new THREE.SphereGeometry(1, 26, 18), P = head.attributes.position;
+  for (let i = 0; i < P.count; i++) {
+    let x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    z = z > 0 ? 0.35 * z ** 0.35 * Math.sign(z) : z;                                   // a flat face, a round back
+    y = y < 0 ? -0.62 * Math.abs(y) ** 0.55 : y;                                       // a flat sole, a domed crown
+    const toe = x < 0 ? 1.12 : 0.8 + 0.2 * (1 - x);
+    P.setXYZ(i, x * 0.062 - 0.03, y * 0.036 * toe - 0.006, z * 0.075 * toe - 0.062);
+  }
+  P.needsUpdate = true; head.translate(0, -len, 0); head.computeVertexNormals();
+  const parts = [shaft.toNonIndexed(), head.toNonIndexed()], total = parts.reduce((a, p) => a + p.attributes.position.count, 0), geo = new THREE.BufferGeometry();
+  for (const [k, w] of [['position', 3], ['normal', 3]]) { const a = new Float32Array(total * w); let o = 0; for (const p of parts) { a.set(p.attributes[k].array, o); o += p.attributes[k].array.length; } geo.setAttribute(k, new THREE.BufferAttribute(a, w)); }
+  geo.setAttribute('tint', new THREE.BufferAttribute(new Uint8Array(total * 4).fill(255), 4, true));
+  geo.userData.shared = true; clubs.set(len, geo);
+  return geo;
+}
+const clubMat = (len, wood) => drawn(0xd9dee4, { rough: 0.22, metal: 0.55, fuzz: 0.1, pattern: `
+  float y = p.y + ${n3(len)}, grip = inside(-p.y - 0.271), r = length(p.xz), hd = max(inside(y - 0.034) * step(0.0135, r), inside(y - 0.012)), whip = inside(y - 0.058) * (1.0 - hd);
+  float wrap = fract(p.y * 42.0 + atan(p.x, p.z) / 6.2832); col = mix(col, ${hex(0x2b211d)} * (0.8 + 0.5 * smoothstep(0.0, 0.15, wrap)), grip); gH -= 0.0018 * smoothstep(0.14, 0.0, wrap) * grip; gR = mix(0.22, 0.85, grip);
+  col = mix(col, ${hex(0x1a1412)}, whip); gR = mix(gR, 0.6, whip); gH += 0.0008 * sin(p.y * 1600.0) * whip * close(260.0);
+  float face = step(-0.05, p.z), insert = face * inside(length(vec2((p.x + 0.036) * 0.8, y + 0.003)) - 0.021);
+  vec3 wood = ${hex(wood)} * (0.65 + 0.6 * noise(vec3(p.x * 40.0, p.y * 160.0, p.z * 40.0)));
+  col = mix(col, wood, hd); col = mix(col, ${hex(0xf4ead2)}, hd * insert); gH -= 0.0012 * band(fract(y * 160.0), 0.5, 0.14) * insert * close(160.0);
+  col = mix(col, ${hex(0xe0b050)}, hd * inside(y + 0.0235)); gR = mix(gR, 0.18, hd);` });
 
 // Swing geometry: shoulders at address, the ball in rig space, the hands' arc.
 function swingGeom(S) {
@@ -255,438 +498,18 @@ function swingGeom(S) {
   return { Sc, D, HR: hr, B: new THREE.Vector3(-1, 0, 0), ball: new THREE.Vector3(-z, BALL_R, 0) };
 }
 
-// ---------------------------------------------------------------- faces
-const C_WHITE = 0xfdfaf2, C_PUPIL = 0x1c1412, C_MOUTH = 0x4a1820, C_TEETH = 0xfbf7ee, C_TONGUE = 0xe0606e;
-const _fq = new THREE.Quaternion(), _fz = new THREE.Vector3(0, 0, 1);
-
-// The D-shaped mouth: a half-disc with horizontal rows (teeth along the flat
-// edge, tongue in the bowl), curved onto a sphere of radius R. Its origin is the
-// middle of the flat edge; rotation.z = PI is a smile, 0 a frown.
-function mouthGeo(r, R, gap) {
-  const g = new THREE.PlaneGeometry(2, 1, 8, 4), p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const u = p.getX(i), v = p.getY(i) + 0.5, x = u * r * Math.sqrt(Math.max(0, 1 - v * v)), y = v * r;
-    p.setXYZ(i, x, y, Math.sqrt(Math.max(0, R * R - x * x - y * y)) - R);
-  }
-  g.computeVertexNormals();
-  return paint(g, (x, y) => y < r * 0.25 ? (gap && Math.abs(x) < r * 0.12 ? C_MOUTH : C_TEETH) : y > r * 0.5 && Math.abs(x) < r * 0.45 ? C_TONGUE : C_MOUTH);
-}
-
-// A head-space point on the skull ellipsoid and its outward normal.
-function skullPt(o, x, y) {
-  const a = 0.115 * o.skullS[0], b = 0.115 * o.skullS[1], c = 0.115 * o.skullS[2], dy = y - o.skullY;
-  const z = c * Math.sqrt(Math.max(0.02, 1 - (x / a) ** 2 - (dy / b) ** 2));
-  return { p: new THREE.Vector3(x, y, z), n: new THREE.Vector3(x / (a * a), dy / (b * b), z / (c * c)).normalize() };
-}
-
-// Skull, nose, ears, toy eyes (whites + pupils-with-glints, one merged mesh
-// each, in a group that blinks), two brows, the D-mouth, optional blush.
-function buildFace(head, M, opt = {}) {
-  const o = {
-    skullY: 0.12, skullS: [0.95, 1.05, 1], eyeY: 0.142, eyeX: 0.044, eyeR: 0.026, pupR: 0.015, mouthY: 0.07, mouthR: 0.042,
-    browY: null, browLen: 0.034, browTilt: 0.08, eyes: true, nose: true, ears: true, cheeks: null, freckles: false, gap: false, ...opt,
-  };
-  const F = { unit: 1, look: o.eyeR * 0.3, browBase: [] };
-  F.skull = mesh(sph(0.115, 14, 10), M.skin, head, 0, o.skullY, 0); F.skull.scale.set(...o.skullS);
-  if (o.nose) { F.nose = mesh(sph(0.026, 8, 6), M.skin, head, 0, o.skullY - 0.005, 0.115 * o.skullS[2]); F.nose.scale.set(0.9, 1, 1.1); }
-  if (o.ears) {
-    const earGeo = sph(0.03, 8, 6), ex = 0.108 * o.skullS[0] / 0.95;
-    F.earL = mesh(earGeo, M.skin, head, ex, o.skullY, -0.005); F.earL.scale.set(0.45, 1, 0.8);
-    F.earR = mesh(earGeo, M.skin, head, -ex, o.skullY, -0.005); F.earR.scale.set(0.45, 1, 0.8);
-  }
-  if (o.eyes) {
-    const eyes = new THREE.Group(); eyes.position.y = o.eyeY; head.add(eyes);
-    const whites = [], pupils = [];
-    for (const s of [1, -1]) {
-      const { p, n } = skullPt(o, s * o.eyeX, o.eyeY);
-      _fq.setFromUnitVectors(_fz, n);
-      const w = sph(o.eyeR, 10, 6); w.scale(1, 1.12, 0.5); w.applyQuaternion(_fq);
-      w.translate(p.x - n.x * o.eyeR * 0.05, -n.y * o.eyeR * 0.05, p.z - n.z * o.eyeR * 0.05);
-      whites.push(solid(w, C_WHITE));
-      const c = p.clone().addScaledVector(n, o.eyeR * 0.42); c.y -= o.eyeY;
-      const pu = sph(o.pupR, 8, 5); pu.scale(1, 1.1, 0.5); pu.applyQuaternion(_fq); pu.translate(c.x, c.y, c.z);
-      pupils.push(solid(pu, C_PUPIL));
-      const gl = sph(o.pupR * 0.34, 5, 3); gl.translate(c.x + o.pupR * 0.38, c.y + o.pupR * 0.42, c.z + o.pupR * 0.42);
-      pupils.push(solid(gl, 0xffffff));
-    }
-    F.eyes = eyes;
-    F.whites = mesh(merge(whites), M.eyeW, eyes);
-    F.pupils = mesh(merge(pupils), M.pupil, eyes);
-  }
-  // brows
-  const by = o.browY ?? o.eyeY + o.eyeR * 1.15 + 0.014, browGeo = cap(0.0085, o.browLen, 6);
-  for (const s of [1, -1]) {
-    const { p, n } = skullPt(o, s * o.eyeX, by);
-    const b = mesh(browGeo, M.brow, head, p.x + n.x * 0.006, p.y + n.y * 0.006, p.z + n.z * 0.006);
-    b.rotation.set(-0.25, 0, Math.PI / 2 + s * o.browTilt);
-    F[s > 0 ? 'browL' : 'browR'] = b;
-  }
-  // mouth
-  {
-    const { p, n } = skullPt(o, 0, o.mouthY);
-    F.mouth = mesh(mouthGeo(o.mouthR, 0.115 * o.skullS[2], o.gap), M.mouth, head, p.x + n.x * 0.002, p.y + n.y * 0.002, p.z + n.z * 0.002);
-    F.mouth.rotation.set(Math.atan2(-n.y, n.z), 0, Math.PI);
-    F.mouthY = F.mouth.position.y;
-  }
-  // rosy cheeks (and freckles)
-  if (o.cheeks != null) {
-    const parts = [];
-    for (const s of [1, -1]) {
-      const { p, n } = skullPt(o, s * 0.07, o.mouthY + 0.03);
-      _fq.setFromUnitVectors(_fz, n);
-      const c = sph(0.021, 7, 5); c.scale(1, 0.72, 0.3); c.applyQuaternion(_fq); c.translate(p.x, p.y, p.z);
-      parts.push(solid(c, o.cheeks));
-      if (o.freckles) for (const [dx, dy] of [[-0.012, 0.012], [0.004, 0.016], [0.014, 0.008]]) {
-        const q = skullPt(o, s * 0.07 + dx, o.mouthY + 0.03 + dy);
-        const f = sph(0.0042, 4, 3); f.translate(q.p.x + q.n.x * 0.004, q.p.y + q.n.y * 0.004, q.p.z + q.n.z * 0.004);
-        parts.push(solid(f, 0x9a4a28));
-      }
-    }
-    F.cheeks = mesh(merge(parts), M.paint, head);
-  }
-  return F;
-}
-function faceMats(M, brow) {
-  M.eyeW = mat(C_WHITE, { glow: 0.3, rim: 0.2, rough: 0.4 });
-  M.pupil = mat(0xffffff, { vc: true, glow: 0.12, rim: 0, rough: 0.3 });
-  M.mouth = mat(0xffffff, { vc: true, glow: 0.05, rim: 0 });
-  M.brow = mat(brow, { glow: 0.04 });
-}
-function storeBrows(F) {
-  F.browBase = [F.browL, F.browR].map(b => ({ y: b.position.y, rz: b.rotation.z }));
-}
-
-// ---------------------------------------------------------------- characters
-const BUILDERS = {
-  // The Pro: visor, tour polo with a chest stripe, slacks, saddle shoes, shades,
-  // a glove. Tint: the polo.
-  pro(S, tint) {
-    const shirt = tint ?? 0x2f86d6, white = 0xf8f8f4;
-    const M = {
-      skin: mat(0x9a6440), hand: mat(0x9a6440), handL: mat(0xf6f3ea), paint: mat(0xffffff, { vc: true, glow: 0.13 }),
-      thigh: mat(0x37415e), shin: mat(0x37415e), white: mat(white, { side: THREE.DoubleSide }), brim: mat(0xffffff, { vc: true, side: THREE.DoubleSide }),
-      hair: mat(0x24170f), shades: mat(0xffffff, { vc: true, rough: 0.2, metal: 0.6, glow: 0.05 }),
-      belt: mat(0x1e1e22), gold: mat(0xe0b74a, { rough: 0.3, metal: 0.7, glow: 0.2 }),
-      grip: mat(0x1d1d22, { rough: 0.9 }), steel: mat(0xc8ccd2, { rough: 0.3, metal: 0.8, glow: 0.05 }),
-    };
-    faceMats(M, 0x24170f);
-    M.shirt = M.sleeve = M.shoe = M.paint; M.forearm = M.skin;
-    const prof = [[0.001, -0.08], [0.15, -0.07], [0.158, 0.05], [0.172, 0.2], [0.205, 0.36], [0.2, 0.45], [0.15, 0.52], [0.06, 0.55], [0.001, 0.555]];
-    const look = {
-      torsoGeo: lathe(prof, [0.27, 0.315, 0.335], (x, y) => y > 0.27 && y < 0.315 ? white : y > 0.315 && y < 0.335 ? 0x1e2a4a : shirt),
-      torsoZ: 0.72, handR: 0.056,
-      upGeo: capsule(0.056, S.UA, 8, [0.72], f => f > 0.72 ? white : shirt), foGeo: cap(0.045, S.FA),
-      thighGeo: cap(0.082, S.TL - 0.04), shinGeo: cap(0.068, S.SL - 0.06),
-      shoeGeo: shoe(0.062, 0.95, 0.58, 1.75, { upper: white, sole: 0x2a2a30, mid: 0x1e1e24 }),
-      pelvisGeo: sph(0.17, 12, 8), pelvisScale: [1, 0.55, 0.82], pelvisY: -0.02,
-    };
-    const R = buildRig(S, M, look);
-    const H = buildFace(R.head, M, { eyes: false, browY: 0.176, browLen: 0.04, browTilt: 0.05 });
-    // a crop of hair, then the visor over it: open band + forward brim (green underside)
-    const hair = mesh(sph(0.12, 12, 8), M.hair, R.head, 0, 0.15, -0.012); hair.scale.set(1, 0.72, 1.02);
-    const visor = new THREE.Group(); visor.position.set(0, 0.205, 0.004); visor.rotation.x = 0.1; R.head.add(visor);
-    mesh(new THREE.CylinderGeometry(0.112, 0.118, 0.036, 16, 1, true), M.white, visor);
-    const brimGeo = paint(new THREE.CylinderGeometry(0.13, 0.13, 0.01, 14, 1, false, -Math.PI / 2, Math.PI), (x, y, z, n) => n.y < -0.5 ? 0x2f6b3a : white);
-    const brim = mesh(brimGeo, M.brim, visor, 0, -0.012, 0.085);
-    brim.scale.z = 0.95; brim.rotation.x = 0.2;
-    // wraparound shades with a glint
-    const shadesGeo = paint(new THREE.BoxGeometry(0.155, 0.038, 0.025, 12, 1, 1), (x, y, z, n) => n.z > 0.5 && ((x > 0.018 && x < 0.034) || (x > 0.042 && x < 0.05) || (x < -0.034 && x > -0.05)) ? 0x8aa0c0 : 0x15181e);
-    const shades = mesh(shadesGeo, M.shades, R.head, 0, 0.143, 0.104);
-    H.mouthS = 1.25;
-    // polo collar, placket buttons, belt and a gold buckle
-    const collar = mesh(new THREE.TorusGeometry(0.068, 0.02, 5, 12), M.white, R.torso, 0, S.sY + 0.06, 0.005); collar.rotation.x = Math.PI / 2 + 0.25;
-    const bz = y => profR(prof, y) * look.torsoZ + 0.004;
-    const buttons = mesh(merge([0.44, 0.4].map(y => solid(sph(0.011, 6, 4).translate(0, y, bz(y)), white))), M.paint, R.torso);
-    const belt = mesh(new THREE.CylinderGeometry(0.162, 0.162, 0.045, 12), M.belt, R.torso, 0, 0.015, 0); belt.scale.z = 0.8;
-    const buckle = mesh(new THREE.BoxGeometry(0.05, 0.036, 0.012), M.gold, R.torso, 0, 0.015, 0.132);
-    return { R, M, H, parts: { visor, brim, shades, hair, collar, belt, buckle, buttons }, extra: null };
-  },
-
-  // Grandma Birdie: straw sun hat with a flower, cardigan over a blouse, pearls,
-  // a pleated skirt, glasses, a bun. Tint: the cardigan.
-  birdie(S, tint) {
-    const card = tint ?? 0xc36fae, rib = shade(card, 0.72), blouse = 0xf7f1e3;
-    const M = {
-      skin: mat(0xf2cdb0), hand: mat(0xf2cdb0), paint: mat(0xffffff, { vc: true, glow: 0.13 }),
-      thigh: mat(0xd9b49a), shin: mat(0xd9b49a), hair: mat(0xeceaf2, { glow: 0.2 }),
-      straw: mat(0xffffff, { vc: true, glow: 0.16 }), ribbon: mat(0x6fb2e6), specs: mat(0x8a2b45, { rough: 0.4 }), pearl: mat(0xffffff, { vc: true, rough: 0.25, glow: 0.25 }),
-      grip: mat(0x6a3e22, { rough: 0.9 }), steel: mat(0xc8ccd2, { rough: 0.3, metal: 0.8, glow: 0.05 }),
-    };
-    faceMats(M, 0xb8b4c0);
-    M.shirt = M.sleeve = M.shoe = M.pelvis = M.paint;
-    const prof = [[0.001, -0.06], [0.16, -0.05], [0.185, 0.06], [0.18, 0.18], [0.165, 0.28], [0.13, 0.355], [0.06, 0.4], [0.001, 0.41]];
-    const look = {
-      // cardigan: ribbed hem, a blouse V at the neck
-      torsoGeo: lathe(prof, [0.0, 0.22, 0.27, 0.32], (x, y, z, a) => y < 0.0 ? rib : z > 0 && Math.abs(a) < (y - 0.2) * 2.6 ? blouse : card),
-      torsoZ: 0.85, handR: 0.044,
-      upGeo: capsule(0.044, S.UA, 8, [], () => card), foGeo: capsule(0.037, S.FA, 8, [0.78], f => f > 0.78 ? rib : card),
-      thighGeo: cap(0.04, S.TL - 0.02), shinGeo: cap(0.034, S.SL - 0.03),
-      shoeGeo: shoe(0.052, 0.9, 0.62, 1.5, { upper: 0x5b3a2c, sole: 0x2e1d16, toe: 0x6e4836 }),
-      // A-line pleated skirt from the waist to below the knee, cream hem stripe
-      pelvisGeo: paint(new THREE.CylinderGeometry(0.15, 0.225, 0.4, 12, 5), (x, y, z) => y < -0.12 && y > -0.2 ? 0xeee4d0 : ((Math.floor((Math.atan2(x, z) + Math.PI) / (Math.PI / 6) + 1e-3)) & 1) ? 0x55607e : 0x48526e),
-      pelvisY: -0.17, pelvisScale: [1, 1, 0.85],
-    };
-    const R = buildRig(S, M, look);
-    const H = buildFace(R.head, M, { ears: false, eyeR: 0.021, pupR: 0.013, eyeX: 0.042, eyeY: 0.14, cheeks: 0xff8fa0, browY: 0.178 });
-    // silver hair puffing out under the hat, a bun behind
-    const hair = mesh(sph(0.122, 12, 8), M.hair, R.head, 0, 0.15, -0.025); hair.scale.set(1.05, 0.7, 1.02);
-    const bun = mesh(sph(0.055, 8, 6), M.hair, R.head, 0, 0.16, -0.125);
-    // glasses
-    const ring = new THREE.TorusGeometry(0.027, 0.0055, 4, 12);
-    const glassL = mesh(ring, M.specs, R.head, 0.042, 0.14, 0.117);
-    const glassR = mesh(ring, M.specs, R.head, -0.042, 0.14, 0.117);
-    // the woven sun hat, tipped back a touch, flower on the side
-    const hat = new THREE.Group(); hat.position.set(0, 0.215, -0.01); hat.rotation.x = -0.12; R.head.add(hat);
-    const weave = (x, y, z) => ((Math.floor((Math.atan2(x, z) + Math.PI) / (Math.PI / 9) + 1e-3) + Math.floor(Math.hypot(x, z) / 0.045)) & 1) ? 0xf0d68c : 0xdcbd6c;
-    const brim = mesh(paint(new THREE.CylinderGeometry(0.25, 0.26, 0.012, 18, 1), weave), M.straw, hat);
-    const crown = mesh(paint(sph(0.118, 14, 8), (x, y, z) => ((Math.floor((Math.atan2(x, z) + Math.PI) / (Math.PI / 7) + 1e-3) + Math.floor(y / 0.03 + 10)) & 1) ? 0xf0d68c : 0xdcbd6c), M.straw, hat); crown.scale.set(1, 0.78, 1);
-    const band = mesh(new THREE.CylinderGeometry(0.121, 0.121, 0.032, 14), M.ribbon, hat, 0, 0.022, 0);
-    const flower = new THREE.Group(); flower.position.set(0.1, 0.045, 0.06); flower.rotation.set(0.3, 0.9, -0.3); hat.add(flower);
-    const fl = [solid(sph(0.022, 8, 6).translate(0, 0, 0.012), 0xffd23f)];
-    for (let i = 0; i < 5; i++) { const a = i * Math.PI * 2 / 5 + 0.4; fl.push(solid(sph(0.026, 8, 6).scale(1, 1, 0.45).translate(Math.cos(a) * 0.03, Math.sin(a) * 0.03, 0), 0xff7aa0)); }
-    mesh(merge(fl), M.paint, flower);
-    // cardigan buttons and a string of pearls
-    const bz = y => profR(prof, y) * look.torsoZ + 0.004;
-    const buttons = mesh(merge([0.2, 0.13, 0.06].map(y => solid(sph(0.013, 6, 4).translate(0, y, bz(y)), blouse))), M.paint, R.torso);
-    const pearls = [];
-    for (let i = 0; i < 9; i++) {
-      const a = (i - 4) / 4 * 1.25, y = 0.352 - 0.04 * Math.cos(a);
-      pearls.push(new THREE.SphereGeometry(0.0115, 6, 3).translate(Math.sin(a) * 0.1, y, Math.cos(a) * (profR(prof, y) * look.torsoZ + 0.006)));
-    }
-    const necklace = mesh(merge(pearls.map(p => solid(p, 0xfff8ec))), M.pearl, R.torso);
-    const extra = (U, t, mode, ph) => {
-      // the flower nods along with her
-      flower.rotation.z = -0.3 + (mode === 'run' ? 0.25 * Math.sin(ph * 2) : mode === 'sulk' ? -0.5 : 0.08 * Math.sin(t * 1.3));
-    };
-    return { R, M, H, parts: { hat, brim, crown, band, flower, hair, bun, glassL, glassR, buttons, necklace }, extra };
-  },
-
-  // The Caddie Kid: big head, backwards cap, striped tee, baggy shorts, tube
-  // socks, a plaster on one knee, and a bag bigger than them. Tint: cap, bag, stripe.
-  kid(S, tint) {
-    const t = tint ?? 0xe8473a, tee = 0xffc93c, skin = 0xd99a6c, sock = 0xf6f6f2;
-    const M = {
-      skin: mat(skin), hand: mat(skin), paint: mat(0xffffff, { vc: true, glow: 0.14 }), pelvis: mat(0x4a7cc0),
-      hair: mat(0xd2672a), capM: mat(0xffffff, { vc: true }),
-      pomA: mat(0x3fa7ff, { glow: 0.2 }), pomB: mat(0xffe14d, { glow: 0.2 }), pomC: mat(0x43c06a, { glow: 0.2 }),
-      grip: mat(0x1d1d22, { rough: 0.9 }), steel: mat(0xc8ccd2, { rough: 0.3, metal: 0.8, glow: 0.05 }),
-    };
-    faceMats(M, 0xb0521e);
-    M.shirt = M.sleeve = M.shoe = M.thigh = M.shin = M.paint; M.forearm = M.skin;
-    const shinPaint = plaster => (f, x, z) => f < 0.36 ? sock : f < 0.44 ? t : f < 0.5 ? sock : plaster && f > 0.76 && f < 0.9 && z > 0 && Math.abs(x) < 0.03 ? 0xf2d0a0 : skin;
-    const look = {
-      // ringer tee: a band of the team colour across the chest, coloured collar
-      torsoGeo: lathe([[0.001, -0.06], [0.135, -0.05], [0.145, 0.08], [0.145, 0.2], [0.14, 0.27], [0.1, 0.33], [0.05, 0.355], [0.001, 0.36]], [0.12, 0.19, 0.335],
-        (x, y) => (y > 0.12 && y < 0.19) || y > 0.335 ? t : tee),
-      torsoZ: 0.8, handR: 0.046,
-      upGeo: capsule(0.047, S.UA, 8, [0.68], f => f > 0.68 ? t : tee), foGeo: cap(0.034, S.FA),
-      thighGeo: paint(new THREE.CylinderGeometry(0.07, 0.083, S.TL + 0.04, 10, 6), (x, y) => y < -(S.TL + 0.04) / 3 ? 0x6f9be0 : 0x4a7cc0),
-      shinGeo: capsule(0.038, S.SL - 0.03, 8, [0.36, 0.44, 0.5], shinPaint(false)),
-      shinGeoL: capsule(0.038, S.SL - 0.03, 8, [0.36, 0.44, 0.5, 0.76, 0.9], shinPaint(true)),
-      shoeGeo: shoe(0.07, 1, 0.64, 1.55, { upper: 0xf6f6f2, sole: 0xd9a066, band: t }), shoeZ: 0.035,
-      pelvisGeo: sph(0.15, 12, 8), pelvisScale: [1, 0.55, 0.82], pelvisY: -0.02,
-    };
-    const R = buildRig(S, M, look);
-    const H = buildFace(R.head, M, { eyeY: 0.136, eyeX: 0.046, eyeR: 0.03, pupR: 0.017, mouthY: 0.072, cheeks: 0xf27a6a, freckles: true, gap: true });
-    H.earL.scale.set(0.5, 1.15, 0.9); H.earR.scale.set(0.5, 1.15, 0.9);
-    // backwards cap: panelled crown with a button, brim off the back, a ginger tuft through the strap gap
-    const capG = new THREE.Group(); capG.position.set(0, 0.165, 0); capG.rotation.x = -0.12; R.head.add(capG);
-    const crownGeo = paint(new THREE.SphereGeometry(0.128, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2), (x, y, z) => y > 0.122 ? 0xf6f6f2 : (Math.floor((Math.atan2(x, z) + Math.PI) / (Math.PI / 3) + 1e-3) & 1) ? t : shade(t, 0.82));
-    const crown = mesh(crownGeo, M.capM, capG); crown.scale.set(1.04, 0.72, 1.08);
-    const brim = mesh(solid(new THREE.CylinderGeometry(0.11, 0.11, 0.012, 14, 1, false, Math.PI / 2, Math.PI), shade(t, 0.82)), M.capM, capG, 0, 0.004, -0.085);
-    brim.rotation.x = -0.15;
-    const tuft = mesh(sph(0.045, 8, 6), M.hair, R.head, 0, 0.215, 0.085); tuft.scale.set(1.2, 0.6, 0.8);
-    // THE BAG: on the back, taller than its owner, pom-pom headcovers on top (one merged body)
-    const bag = new THREE.Group(); bag.position.set(-0.05, 0.3, -0.25); bag.rotation.set(-0.14, 0, BAG_Z); R.torso.add(bag);
-    const bagGeo = merge([
-      lathe([[0.001, -0.56], [0.14, -0.56], [0.1446, 0.16], [0.1462, 0.24], [0.15, 0.56], [0.001, 0.56]], [], (x, y) => y > 0.16 && y < 0.24 ? 0xf4f1ea : t),
-      solid(new THREE.CylinderGeometry(0.157, 0.157, 0.1, 12).translate(0, 0.5, 0), 0xf4f1ea),
-      solid(new THREE.CylinderGeometry(0.147, 0.147, 0.09, 12).translate(0, -0.53, 0), 0x2a2a30),
-      solid(new THREE.BoxGeometry(0.15, 0.36, 0.06).translate(0, -0.12, -0.14), 0xf4f1ea),
-    ]);
-    const bagBody = mesh(bagGeo, M.paint, bag);
-    const poms = [];
-    for (const [x, y, z, m] of [[0.05, 0.62, 0.04, M.pomA], [-0.06, 0.64, 0.02, M.pomB], [0.0, 0.6, -0.07, M.pomC]]) { poms.push(mesh(sph(0.075, 10, 8), m, bag, x, y, z)); }
-    // the strap across the chest
-    const strap = mesh(solid(new THREE.BoxGeometry(0.045, 0.5, 0.02), 0x2a2a30), M.paint, R.torso, 0.005, 0.18, 0.12); strap.rotation.z = 0.62;
-    strap.rotation.x = -0.12;
-    const extra = (U, tt, mode, ph) => {
-      // the bag lags and bounces behind the kid
-      if (mode === 'run') { bag.rotation.z = BAG_Z + 0.12 * Math.sin(ph); bag.rotation.x = -0.22 - 0.08 * Math.abs(Math.cos(ph)); }
-      else if (mode === 'cheer') { bag.rotation.z = BAG_Z + 0.1 * Math.sin(tt * 9); bag.rotation.x = -0.14 - 0.06 * U._air; }
-      else { bag.rotation.z = BAG_Z; bag.rotation.x = -0.14; }
-      for (let i = 0; i < 3; i++) poms[i].position.y = 0.6 + [0.02, 0.04, 0][i] + (mode === 'run' ? 0.025 * Math.sin(ph * 2 + i) : mode === 'cheer' ? 0.05 * U._air * (1 + i * 0.4) : 0);
-    };
-    return { R, M, H, parts: { cap: capG, capBrim: brim, tuft, bag, bagBody, poms, strap }, extra };
-  },
-
-  // Sir Bogey: tall and lanky; tweed check jacket and cap, plus-fours, argyle
-  // socks, spectator brogues, a long striped scarf, a monocle, heavy lids.
-  // Tint: the scarf.
-  bogey(S, tint) {
-    const scarf = tint ?? 0xc8323c;
-    const M = {
-      skin: mat(0xf4cbb6), hand: mat(0xf4cbb6), paint: mat(0xffffff, { vc: true, glow: 0.12 }), nose: mat(0xeea08a),
-      shin: mat(0xffffff, { map: argyle(), glow: 0.1 }),
-      hair: mat(0x8a8580), tash: mat(0x6b625c), fringe: mat(0xbdb6ae),
-      gold: mat(0xe0b74a, { rough: 0.3, metal: 0.7, glow: 0.18 }), brass: mat(0xffffff, { vc: true, rough: 0.3, metal: 0.7, glow: 0.18 }),
-      glass: mat(0xcfe8ff, { rough: 0.05, metal: 0.2, glow: 0.35 }),
-      grip: mat(0x6a3e22, { rough: 0.9 }), steel: mat(0xc8ccd2, { rough: 0.3, metal: 0.8, glow: 0.05 }),
-    };
-    faceMats(M, 0x8a8580);
-    M.shirt = M.sleeve = M.shoe = M.thigh = M.pelvis = M.paint;
-    const tweed = (y, a) => check(y, a, 0x7d5b3d, 0x6b4c31);
-    const kTop = S.TL;
-    const prof = [[0.001, -0.07], [0.13, -0.06], [0.132, 0.1], [0.138, 0.28], [0.158, 0.44], [0.15, 0.52], [0.1, 0.58], [0.04, 0.6], [0.001, 0.605]];
-    const look = {
-      torsoGeo: lathe(prof, [0.0, 0.05, 0.15, 0.2, 0.25, 0.35, 0.4], (x, y, z, a) => tweed(y, a)),
-      torsoZ: 0.74, handR: 0.046,
-      upGeo: capsule(0.042, S.UA, 8, [0.25, 0.5, 0.75], (f, x, z) => tweed(f * 0.2, Math.atan2(x, z))),
-      foGeo: capsule(0.036, S.FA, 8, [0.25, 0.5, 0.75, 0.88], (f, x, z) => f > 0.88 ? 0xf4f0e6 : tweed(f * 0.2, Math.atan2(x, z))),
-      // plus-fours: baggy check breeches ballooning over the knee
-      thighGeo: lathe([[0.001, -kTop / 2 - 0.12], [0.045, -kTop / 2 - 0.115], [0.082, -kTop / 2 - 0.07], [0.092, -kTop / 2 + 0.02], [0.08, 0], [0.07, kTop / 2], [0.072, kTop / 2 + 0.03], [0.001, kTop / 2 + 0.04]],
-        [-0.15, -0.1, -0.05, 0.05, 0.1, 0.15], (x, y, z, a) => check(y + 1, a, 0xc2a66c, 0xb0955c), 10),
-      shinGeo: cap(0.04, S.SL - 0.04),
-      // spectator brogues: white saddle, brown toe and heel
-      shoeGeo: shoe(0.062, 0.85, 0.52, 2.05, { upper: 0xf2ede2, sole: 0x2a1a12, toe: 0x5a3320, heel: 0x5a3320 }), shoeZ: 0.06,
-      pelvisGeo: sph(0.14, 12, 8), pelvisScale: [1, 0.6, 0.85], pelvisY: -0.01,
-    };
-    look.pelvisGeo = solid(look.pelvisGeo, 0xb0955c);
-    const R = buildRig(S, M, look);
-    const fo = { skullY: 0.13, skullS: [0.88, 1.15, 0.98], eyeY: 0.15, eyeX: 0.044, eyeR: 0.022, pupR: 0.013, mouthY: 0.08, mouthR: 0.03, browY: 0.178, browLen: 0.044, browTilt: 0.15 };
-    const H = buildFace(R.head, M, fo);
-    // a long aristocratic nose
-    H.nose.geometry.dispose(); H.nose.geometry = new THREE.ConeGeometry(0.024, 0.1, 8); H.nose.material = M.nose;
-    H.nose.rotation.x = Math.PI / 2 + 0.12; H.nose.position.set(0, 0.125, 0.155); H.nose.scale.set(1, 1, 1);
-    // heavy lids: the upper halves of his eyes stay hooded, unimpressed
-    const lids = [];
-    for (const s of [1, -1]) {
-      const { p, n } = skullPt(fo, s * fo.eyeX, fo.eyeY);
-      _fq.setFromUnitVectors(_fz, n);
-      const l = new THREE.SphereGeometry(fo.eyeR * 1.12, 10, 4, 0, Math.PI * 2, 0, Math.PI / 2);
-      l.rotateX(0.5); l.scale(1, 1.05, 0.62); l.applyQuaternion(_fq); l.translate(p.x, p.y + 0.003, p.z);
-      lids.push(solid(l, 0xeab8a2));
-    }
-    const lid = mesh(merge(lids), M.paint, R.head);
-    // a grey fringe round the back of the head
-    const fringe = mesh(sph(0.112, 12, 8), M.fringe, R.head, 0, 0.115, -0.03); fringe.scale.set(0.98, 0.7, 0.95);
-    // handlebar moustache; brows: one permanently raised over the monocle
-    const tash = mesh(new THREE.TorusGeometry(0.058, 0.014, 4, 12, Math.PI), M.tash, R.head, 0, 0.1, 0.112); tash.scale.set(1, 0.5, 1);
-    H.browR.position.y += 0.014; H.browR.rotation.z += 0.15;
-    // monocle on his right eye
-    const monocle = new THREE.Group(); monocle.position.set(-0.044, 0.15, 0.118); R.head.add(monocle);
-    mesh(new THREE.TorusGeometry(0.028, 0.006, 4, 14), M.gold, monocle);
-    const lens = mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.003, 12), M.glass, monocle); lens.rotation.x = Math.PI / 2;
-    // tweed flat cap
-    const capG = new THREE.Group(); capG.position.set(0, 0.2, -0.005); capG.rotation.x = 0.12; R.head.add(capG);
-    const crown = mesh(paint(new THREE.SphereGeometry(0.13, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2), (x, y, z) => check(y * 2.5, Math.atan2(x, z), 0x8a6c48, 0x765a3a)), M.paint, capG, 0, 0, 0.012); crown.scale.set(1.02, 0.48, 1.12);
-    const brim = mesh(solid(new THREE.CylinderGeometry(0.11, 0.11, 0.012, 14, 1, false, -Math.PI / 2, Math.PI), 0x765a3a), M.paint, capG, 0, 0.004, 0.08); brim.rotation.x = 0.14;
-    // brass jacket buttons
-    const bz = y => profR(prof, y) * look.torsoZ + 0.004;
-    const buttons = mesh(merge([0.2, 0.3].map(y => solid(sph(0.013, 6, 4).translate(0, y, bz(y)), 0xe0b74a))), M.brass, R.torso);
-    // the scarf: a wrap round the neck, one tail down the front, one long tail down the back; striped ends
-    const stripes = (len, segs) => paint(new THREE.BoxGeometry(1, len, 1, 1, segs, 1), (x, y) => { const r = Math.floor((y + len / 2) / (len / segs)); return r === 1 || r === 3 ? 0xf6f0e2 : scarf; });
-    const wrap = mesh(new THREE.TorusGeometry(0.068, 0.034, 6, 12), mat(scarf), R.torso, 0, S.sY + 0.05, 0); wrap.rotation.x = Math.PI / 2;
-    const tailF = new THREE.Group(); tailF.position.set(0.05, S.sY + 0.04, 0.07); R.torso.add(tailF);
-    const tailFm = mesh(stripes(0.42, 8), M.paint, tailF, 0, -0.21, 0); tailFm.scale.set(0.075, 1, 0.022);
-    const tailB = new THREE.Group(); tailB.position.set(-0.04, S.sY + 0.06, -0.07); R.torso.add(tailB);
-    const tailBm = mesh(stripes(0.62, 11), M.paint, tailB, 0, -0.31, 0); tailBm.scale.set(0.09, 1, 0.03);
-    const extra = (U, t, mode, ph, speed) => {
-      // the back tail streams out behind when he runs, flaps when he cheers
-      if (mode === 'run') {
-        const lift = Math.min(1.1, 0.45 + 0.06 * speed);
-        tailB.rotation.set(lift + 0.18 * Math.sin(ph * 2 + 1), 0.25 * Math.sin(ph * 2), 0.35 + 0.15 * Math.sin(ph * 4));
-        tailF.rotation.set(0.5 + 0.15 * Math.sin(ph * 2), 0, 0.2 * Math.sin(ph));
-      } else if (mode === 'cheer') {
-        tailB.rotation.set(0.3 + 0.7 * U._air, 0, 0.2 * Math.sin(t * 7)); tailF.rotation.set(-0.15 + 0.5 * U._air, 0, 0);
-      } else {
-        tailB.rotation.set(0.12 + 0.03 * Math.sin(t * 1.1), 0, 0.03 * Math.sin(t * 0.7));
-        tailF.rotation.set(-0.12 + 0.02 * Math.sin(t * 1.3), 0, 0.02 * Math.sin(t * 0.9));
-      }
-      if (mode === 'swing') { tailF.rotation.set(-0.35, 0, 0); }
-      // monocle-side brow twitches up in disdain now and then; the tash bristles with it
-      const tw = (t % 4.3) < 0.3 ? Math.sin((t % 4.3) / 0.3 * Math.PI) : 0;
-      H.browR.position.y += 0.012 * tw;
-      tash.scale.set(1 + 0.08 * tw + 0.1 * U._huff, 0.5 + 0.12 * tw + 0.15 * U._huff, 1);
-      tash.rotation.z = mode === 'sulk' ? 0.08 * Math.sin(t * 13) * U._huff : 0;
-    };
-    return { R, M, H, parts: { cap: capG, capBrim: brim, monocle, tash, lid, buttons, scarf: wrap, scarfTailF: tailF, scarfTailB: tailB, scarfTailFMesh: tailFm, scarfTailBMesh: tailBm }, extra };
-  },
-
-  // The Mascot: a person in a giant golf-ball head with googly eyes. Team
-  // jersey with a white yoke and striped sleeves, tube socks, clown sneakers.
-  // Tint: the jersey.
-  mascot(S, tint) {
-    const jer = tint ?? 0xf26b2a, white = 0xfbfaf6;
-    const M = {
-      skin: mat(0xc98e66), hand: mat(0xffffff, { glow: 0.18 }), paint: mat(0xffffff, { vc: true, glow: 0.14 }),
-      thigh: mat(0x2e3550), pelvis: mat(0x2e3550),
-      ball: mat(0xfbfaf6, { flat: true, rough: 0.55, glow: 0.18 }), white: mat(0xffffff, { glow: 0.28, rim: 0.25 }), dark: mat(0x111111, { glow: 0, rim: 0.2 }),
-      grip: mat(0x1d1d22, { rough: 0.9 }), steel: mat(0xc8ccd2, { rough: 0.3, metal: 0.8, glow: 0.05 }),
-    };
-    faceMats(M, 0x333333);
-    M.shirt = M.sleeve = M.shoe = M.shin = M.paint; M.forearm = M.skin;
-    const look = {
-      torsoGeo: lathe([[0.001, -0.07], [0.17, -0.06], [0.21, 0.08], [0.215, 0.2], [0.2, 0.32], [0.16, 0.4], [0.07, 0.445], [0.001, 0.45]], [-0.04, 0.0, 0.35],
-        (x, y) => y > 0.35 || (y > -0.04 && y < 0.0) ? white : jer),
-      torsoZ: 0.85, handR: 0.072,
-      upGeo: capsule(0.056, S.UA, 8, [0.5, 0.6, 0.72, 0.82], f => (f > 0.5 && f < 0.6) || (f > 0.72 && f < 0.82) ? white : jer), foGeo: cap(0.044, S.FA),
-      thighGeo: cap(0.088, S.TL - 0.06),
-      shinGeo: capsule(0.057, S.SL - 0.05, 8, [0.62, 0.72, 0.8, 0.9], f => (f > 0.62 && f < 0.72) || (f > 0.8 && f < 0.9) ? jer : white),
-      shoeGeo: shoe(0.088, 1, 0.58, 1.55, { upper: 0xe23b3b, sole: 0xf4f2ec, toe: 0xf4f2ec }), shoeZ: 0.06,
-      pelvisGeo: sph(0.2, 12, 8), pelvisScale: [1, 0.55, 0.85], pelvisY: -0.02,
-    };
-    const R = buildRig(S, M, look);
-    // the giant ball head: a faceted icosphere reads as dimpled
-    const HR = 0.34, HY = 0.24;
-    const ball = mesh(new THREE.IcosahedronGeometry(HR, 2), M.ball, R.head, 0, HY, 0);
-    const eyeGeo = sph(0.095, 12, 8), pupGeo = sph(0.046, 10, 8);
-    const eyeL = mesh(eyeGeo, M.white, R.head, 0.12, HY + 0.08, 0.27); eyeL.scale.set(1, 1, 0.55);
-    const eyeR = mesh(eyeGeo, M.white, R.head, -0.12, HY + 0.08, 0.27); eyeR.scale.set(1, 1, 0.55);
-    const pupL = mesh(pupGeo, M.dark, R.head, 0.12, HY + 0.08, 0.315);
-    const pupR = mesh(pupGeo, M.dark, R.head, -0.12, HY + 0.08, 0.315);
-    // a big D grin curved onto the ball
-    const n = new THREE.Vector3(0, -0.05, HR).normalize();
-    const mouth = mesh(mouthGeo(0.135, HR, false), M.mouth, R.head, n.x * HR, HY + n.y * HR + 0.004, n.z * HR + 0.004);
-    mouth.rotation.set(Math.atan2(-n.y, n.z), 0, Math.PI);
-    const browGeo = cap(0.016, 0.07, 6);
-    const browL = mesh(browGeo, M.brow, R.head, 0.12, HY + 0.2, 0.25); browL.rotation.set(-0.5, 0, Math.PI / 2 - 0.15);
-    const browR = mesh(browGeo, M.brow, R.head, -0.12, HY + 0.2, 0.25); browR.rotation.set(-0.5, 0, Math.PI / 2 + 0.15);
-    const H = { unit: 2.6, mouthOpen: 1.3, mouthS: 1.25, skull: ball, eyeL, eyeR, mouth, mouthY: mouth.position.y, pupilL: pupL, pupilR: pupR, browL, browR,
-      blinkers: [eyeL, eyeR, pupL, pupR] };
-    // a white chest disc, like a team crest, with a coloured ring
-    const crest = mesh(paint(new THREE.CylinderGeometry(0.075, 0.075, 0.01, 14, 1), (x, y, z) => Math.hypot(x, z) > 0.05 && y > 0 ? shade(jer, 0.75) : white), M.paint, R.torso, 0, 0.27, 0.165); crest.rotation.x = Math.PI / 2 - 0.25;
-    const extra = (U, t, mode, ph, speed) => {
-      // googly pupils: rattle when moving, drift when idle, droop when sulking
-      const moving = mode === 'run' || mode === 'cheer' || (mode === 'swing' && U._swingK > 0.5 && U._swingK < 0.8);
-      for (const [p, sx] of [[pupL, 1], [pupR, -1]]) {
-        const k = moving ? t * 23 + sx * 2.1 : t * 0.7 + sx * 0.4, a = moving ? 0.03 : 0.012;
-        let ox = Math.sin(k) * a, oy = Math.cos(k * 1.3) * a;
-        if (mode === 'sulk') oy -= 0.035;
-        if (mode === 'swing') { ox += -0.02; oy -= 0.03; }   // eye on the ball
-        if (mode === 'idle') ox += 0.03 * U._look;
-        p.position.set(sx * 0.12 + ox, HY + 0.08 + oy, 0.315);
-      }
-    };
-    return { R, M, H, parts: { ball, crest }, extra, noFaceMouth: true };
-  },
-};
-
 // ---------------------------------------------------------------- build
 export function buildGolfer(id, tint) {
-  const S = SPECS[id] ?? SPECS.pro;
-  const key = SPECS[id] ? id : 'pro';
-  const { R, M, H, parts, extra } = BUILDERS[key](S, tint);
-  const g = R.g; g.name = 'Golfer:' + key;
-  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
-  storeBrows(H);
+  const key = SPECS[id] ? id : 'pro', S = SPECS[key], R = buildRig(S), g = R.g; g.name = 'Golfer:' + key;
+  const uniforms = { uMouth: { value: new THREE.Vector4(1, S.face.open, S.face.curve, 0) } };
+  const { mats, wood = 0x8a3324, extra } = COSTUMES[key](S, tint, uniforms);
+  mats.club = clubMat(S.club, wood);
+  const skinned = attachModel(key, g, R.nodes, mats), parts = skinned.parts;
+  const club = new THREE.Mesh(clubGeo(S.club), mats.club); club.castShadow = true; R.club.add(club);
   const sw = swingGeom(S);
   g.userData = {
-    id: key, spec: S, rig: R.rig, body: R.torso, torso: R.torso, hips: R.hips, chest: R.chest, pelvis: R.pelvis, neck: R.neck,
-    head: R.head, ...H, face: H, ...parts,
-    armL: R.armL, armR: R.armR, handL: R.armL.hand, handR: R.armR.hand,
-    legL: R.legL, legR: R.legR, club: R.club, clubHead: R.clubHead,
-    materials: M, extra, sw, swingBall: sw.ball.clone(), impactK: GOLFER_IMPACT,
+    id: key, spec: S, ...R, body: R.torso, handL: R.armL.hand, handR: R.armR.hand, face: { mouth: uniforms.uMouth.value }, parts, setLod: skinned.setLod, skeleton: skinned.skeleton,
+    materials: mats, extra, sw, swingBall: sw.ball.clone(), impactK: GOLFER_IMPACT,
     _phase: 0, _lastT: null, _swingK: 0, _air: 0, _huff: 0, _look: 0,
   };
   animateGolfer(g, 0, { mode: 'idle' });
@@ -707,6 +530,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _e = new THREE.Vector3(), _p = new THREE.Vector3();
 const _tL = new THREE.Vector3(), _tR = new THREE.Vector3(), _pL = new THREE.Vector3(), _pR = new THREE.Vector3();
 const _co = new THREE.Vector3(), _cd = new THREE.Vector3(), _cf = new THREE.Vector3();
+const _tm = new THREE.Vector3(), _aim = new THREE.Vector3(), _ax = new THREE.Vector3(), _gl = new THREE.Vector3();
 const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion();
 const clamp01 = x => Math.min(1, Math.max(0, x));
@@ -714,24 +538,46 @@ const smooth = (a, b, x) => { const u = clamp01((x - a) / (b - a)); return u * u
 const lerp = (a, b, u) => a + (b - a) * u;
 const pulse = (a, b, c, d, x) => smooth(a, b, x) * (1 - smooth(c, d, x));   // up over a..b, down over c..d
 
-function seg(mesh, a, b, len) {
-  mesh.position.lerpVectors(a, b, 0.5);
-  _v.subVectors(b, a); const d = _v.length();
-  mesh.quaternion.setFromUnitVectors(_up, _v.divideScalar(d || 1));
-  mesh.scale.set(1, d / len, 1);
-}
-// Two-bone arm: shoulder -> T (torso space), elbow bends toward pole.
-function solveArm(arm, T, pole) {
-  const S = arm.shoulder, UA = arm.UA, FA = arm.FA;
-  _w.subVectors(T, S); const d = _w.length(); _w.divideScalar(d || 1);
-  if (d >= UA + FA - 1e-4) _e.copy(S).addScaledVector(_w, d * UA / (UA + FA));
+// Two-bone arm: shoulder -> T (torso space, the wrist), elbow bends toward pole.
+const _d1 = new THREE.Vector3(), _d2 = new THREE.Vector3(), _hx = new THREE.Vector3(), _hy = new THREE.Vector3(), _hz = new THREE.Vector3();
+const _qu = new THREE.Quaternion(), _qf = new THREE.Quaternion(), _qh = new THREE.Quaternion(), _qt = new THREE.Quaternion();
+function reachFor(S, arm, T, pole) {
+  _w.subVectors(T, arm.shoulder); const d = _w.length(), UA = S.UA, FA = S.FA; _w.divideScalar(d || 1);
+  if (d >= UA + FA - 1e-4) _e.copy(arm.shoulder).addScaledVector(_w, d * UA / (UA + FA));
   else {
     const along = (UA * UA - FA * FA + d * d) / (2 * d), h = Math.sqrt(Math.max(0, UA * UA - along * along));
     _p.copy(pole).addScaledVector(_w, -pole.dot(_w)).normalize();
-    _e.copy(S).addScaledVector(_w, along).addScaledVector(_p, h);
+    _e.copy(arm.shoulder).addScaledVector(_w, along).addScaledVector(_p, h);
   }
-  seg(arm.up, S, _e, UA); seg(arm.fo, _e, T, FA);
-  arm.hand.position.copy(T);
+}
+// Pose an arm so the middle of its fist lands on T. grip: the direction the
+// thumb points along a held shaft (torso space), or null for a free hand, whose
+// thumb leans toward `thumb` and whose fingers follow the forearm, or `aim`.
+function solveArm(S, arm, T, pole, grip, thumb, aim) {
+  arm.wrist ??= new THREE.Vector3(); arm.elbow ??= new THREE.Vector3();
+  arm.wrist.copy(T);
+  for (let i = 0; i < 2; i++) {                                 // the wrist depends on the elbow and the other way round: twice is plenty
+    reachFor(S, arm, arm.wrist, pole);
+    _hz.subVectors(T, _e).normalize();
+    if (grip) { _hy.copy(grip).normalize(); _hz.addScaledVector(_hy, -_hz.dot(_hy)).normalize(); }
+    else { if (aim) _hz.copy(aim).normalize(); _hy.copy(thumb).addScaledVector(_hz, -thumb.dot(_hz)).normalize(); }
+    arm.wrist.copy(T).addScaledVector(_hz, -S.HW);
+  }
+  reachFor(S, arm, arm.wrist, pole); arm.elbow.copy(_e);
+  _d1.subVectors(arm.elbow, arm.shoulder); const l1 = _d1.length(); _d1.divideScalar(l1);
+  _d2.subVectors(arm.wrist, arm.elbow); const l2 = _d2.length(); _d2.divideScalar(l2);
+  // each bone turns the shortest way from its bind direction, the forearm on top of the upper arm
+  _qu.setFromUnitVectors(arm.upDir, _d1);
+  _v.copy(arm.foDir).applyQuaternion(_qu); _qf.setFromUnitVectors(_v, _d2).multiply(_qu);
+  _hx.crossVectors(_hy, _hz); _qh.setFromRotationMatrix(_m.makeBasis(_hx, _hy, _hz)).multiply(arm.handQi);
+  // the forearm carries half of the hand's twist, so the wrist never wrings
+  _qt.copy(_qf).invert().multiply(_qh); if (_qt.w < 0) _qt.set(-_qt.x, -_qt.y, -_qt.z, -_qt.w);
+  _v.set(_qt.x, _qt.y, _qt.z); const tw = _v.dot(arm.foDir); _v.copy(arm.foDir).multiplyScalar(tw); _qt.set(_v.x, _v.y, _v.z, Math.max(_qt.w, 0.02)).normalize();
+  _q.identity().slerp(_qt, 0.5); _qf.multiply(_q);
+  arm.up.position.copy(arm.shoulder); arm.up.quaternion.copy(_qu).multiply(arm.upQ); arm.up.scale.y = l1 / S.UA;
+  arm.fo.position.copy(arm.elbow); arm.fo.quaternion.copy(_qf).multiply(arm.foQ); arm.fo.scale.y = l2 / S.FA;
+  arm.hand.position.copy(T); arm.hand.quaternion.copy(_qh).multiply(arm.handQ);
+  arm.delt.position.copy(arm.shoulder); arm.delt.quaternion.identity().slerp(_qu, 0.5);
 }
 // Club pivot at origin (rig space), shaft pointing along dir, face roughly toward face.
 function orientClub(club, origin, dir, face) {
@@ -775,28 +621,37 @@ function glance(t, seed) {
 }
 
 // The face's expression for this frame; each mode sets what it needs.
-// up: brow raise; tilt: + cross / focused, - sad / pleading; open/wide: mouth;
-// frown: mouth upside down; eye: lid opening (1 = normal); lx/ly: pupils' gaze.
-const _X = { up: 0, tilt: 0, open: 0.6, wide: 1, frown: false, eye: 1, lx: 0, ly: 0 };
-function resetExpr() { Object.assign(_X, { up: 0, tilt: 0, open: 0.6, wide: 1, frown: false, eye: 1, lx: 0, ly: 0 }); }
+// up: brow raise; tilt: + cross / focused, - sad / pleading; open/wide: mouth
+// (0.6 = as at rest); smile: how much of the resting smile shows; frown: mouth
+// turned down; eye: lid opening (1 = normal); lx/ly: the gaze.
+const _X = {};
+function resetExpr() { Object.assign(_X, { up: 0, tilt: 0, open: 0.6, wide: 1, smile: 1, frown: false, eye: 1, lx: 0, ly: 0 }); }
+const _F = [0, 0, 0, 0, 0, 0, 0, 0];
 function animateFace(U, t, seed) {
-  const F = U.face, u = F.unit ?? 1;
+  const n = U.nodes, F = U.spec.face, f = U.face, J = U.joints ??= Object.fromEntries(['jaw', 'cheekL', 'cheekR', 'browL', 'browR'].map(b => [b, n[b].position.clone()]));
   // blinks every few seconds; some characters double-blink
   const per = 3.3 + seed * 1.7, bp = (t + seed * 11) % per;
-  let bl = bp < 0.13 ? Math.sin(bp / 0.13 * Math.PI) : 0;
+  let bl = bp < 0.15 ? Math.sin(bp / 0.15 * Math.PI) : 0;
   if (seed > 0.4 && bp > 0.2 && bp < 0.33) bl = Math.sin((bp - 0.2) / 0.13 * Math.PI);
-  const open = Math.max(0.07, _X.eye * (1 - 0.95 * bl));
-  if (F.eyes) { F.eyes.scale.y = open; F.pupils.position.set(_X.lx * F.look, _X.ly * F.look, 0); }
-  if (F.blinkers) for (let i = 0; i < F.blinkers.length; i++) F.blinkers[i].scale.y = open;
-  const B = F.browBase;
-  for (const [b, base, s] of [[F.browL, B[0], 1], [F.browR, B[1], -1]]) {
-    b.position.y = base.y + (_X.up - 0.006 * Math.max(0, _X.tilt)) * u;
-    b.rotation.z = base.rz + s * _X.tilt;
+  const joy = _X.frown ? 0 : clamp01((_X.open - 0.6) * 1.5) * _X.smile;
+  _F[0] = _X.wide; _F[1] = Math.max(0, _X.frown ? _X.open * 0.3 : F.open * _X.smile + (_X.open - 0.6) * 0.9 + (1 - _X.smile) * 0.35 * smooth(0.3, 0.4, _X.open));
+  _F[2] = _X.frown ? -0.75 : F.curve * lerp(0.1, 1, _X.smile) + 0.25 * joy; _F[3] = 0.05 * _X.smile * (1 - joy) * (F.smirk ?? 0);
+  _F[4] = _X.up; _F[5] = _X.tilt; _F[6] = _X.eye; _F[7] = joy;
+  // ease into a new expression instead of snapping to it
+  const dt = U._lastT == null ? 9 : t - U._lastT, k = dt < 0 || dt > 0.25 ? 1 : 1 - Math.exp(-dt * 16), E = f.now ??= [..._F];
+  for (let i = 0; i < 8; i++) E[i] += (_F[i] - E[i]) * k;
+  const [wide, open, curve, lop, up, tilt, eye, glad] = E;
+  f.mouth.set(wide, open, curve, lop);
+  n.jaw.rotation.x = 0.2 * Math.min(1.1, open) * (F.mouth ? 1 : 0); n.jaw.position.y = J.jaw.y - 0.006 * open;
+  const see = clamp01(eye) * (1 - bl), squint = 0.28 * glad + 0.12 * clamp01(tilt * 3);
+  for (const [c, s] of [['L', 1], ['R', -1]]) {
+    n['eye' + c].rotation.set(-0.3 * _X.ly, 0.36 * Math.max(-1.2, Math.min(1.2, _X.lx)), 0);
+    n['lid' + c].rotation.set(LID_GAP + lerp(0.5, F.lid - 0.5 * Math.max(0, eye - 1) + 0.25 * clamp01(tilt * 2) - 0.1 * _X.ly, see), 0, s * (F.lidTilt + tilt * 0.55) * see);
+    n['low' + c].rotation.set(-LID_GAP + lerp(0.36, 0.6 - squint, see), 0, 0);
+    const b = n['brow' + c], bj = J['brow' + c], ck = n['cheek' + c], cj = J['cheek' + c];
+    b.position.set(bj.x - s * 0.02 * Math.max(0, tilt), bj.y + up * 1.6 - 0.03 * Math.max(0, tilt), bj.z); b.rotation.z = s * tilt * 1.25;
+    ck.position.set(cj.x, cj.y + 0.012 * glad + 0.004 * Math.max(0, curve), cj.z + 0.004 * glad);
   }
-  const m = F.mouth, mS = F.mouthS ?? 1;
-  m.rotation.z = _X.frown ? 0 : Math.PI;
-  m.scale.set(_X.wide * mS, _X.open, 1);
-  m.position.y = F.mouthY - (_X.frown ? 0.012 * u : 0);
 }
 
 // state: { mode: 'idle' } | { mode: 'run', speed } | { mode: 'swing', k } | { mode: 'cheer' } | { mode: 'sulk' }
@@ -815,6 +670,8 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
   resetExpr();
   U._air = 0; U._huff = 0; U._look = 0;
   _pL.set(1, -0.6, -0.6); _pR.set(-1, -0.6, -0.6);
+  // hands: which way each thumb points along the club (0 = not on it), and a free left hand's shape
+  let gripL = 0, gripR = 1, openL = true, aimL = false; _tm.set(0, 0.2, 1); _aim.set(0.1, -0.35, 0.9);
   let handsInTorso = false, polesInTorso = false, liftFix = true, ph = U._phase, speed = 0;
 
   if (mode === 'swing') {
@@ -843,12 +700,13 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
     _cf.copy(W.D).multiplyScalar(Math.sin(b)).addScaledVector(W.B, -Math.cos(b));
     _co.x -= shift; _co.y += drop;                       // hands stay on the arc to the ball, not the weight shift / knee flex
     orientClub(club, _co, _cd, _cf);
-    _tL.copy(_co).addScaledVector(_cd, 0.045); _tR.copy(_co).addScaledVector(_cd, 0.125);
+    _tL.copy(_co).addScaledVector(_cd, 0.045); _tR.copy(_co).addScaledVector(_cd, 0.05 + 0.078 * S.hand); gripL = 1; openL = false;
     _pL.set(0.3, -1, 0); _pR.set(-0.3, -1, 0);
     // focus over the ball, a grimace of effort through it, then pleased with themselves
     const eff = pulse(0.44, 0.5, 0.58, 0.66, k), proud = smooth(0.62, 0.78, k);
     _X.tilt = 0.22 * (1 - proud) + 0.15 * eff; _X.ly = -1 + proud; _X.eye = 1 - 0.55 * eff;
     _X.open = lerp(0.22, 0.38, eff) + 0.3 * proud; _X.wide = lerp(0.7, 1.05, Math.max(eff, proud)); _X.up = 0.006 * proud;
+    _X.smile = lerp(0, 1, proud);
   } else if (mode === 'run') {
     const Rn = S.run;
     speed = Math.max(0, state?.speed ?? 6);
@@ -893,7 +751,8 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
     _co.copy(_v).addScaledVector(_cd, -0.38 * S.club);
     _cf.set(0, 1, 0);
     orientClub(club, _co, _cd, _cf);
-    _X.tilt = 0.14; _X.open = 0.62 + 0.12 * sq; _X.wide = 0.95; _X.up = 0.002;
+    openL = false; _tm.set(-0.4, 1, 0.2);
+    _X.smile = 0.8; _X.tilt = 0.14; _X.open = 0.62 + 0.12 * sq; _X.wide = 0.95; _X.up = 0.002;
   } else if (mode === 'cheer') {
     // crouch, spring, airborne (each their own way), land with a squash, again
     const C = S.cheer, P = C.P, n = Math.floor((t + seed) / P), u = ((t + seed) / P) % 1;
@@ -924,24 +783,24 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
       const fist = 1 - pulse(0.66, 0.74, 0.86, 1, u);
       _tL.set(S.sX + 0.1, lerp(S.sY - reach * 0.45, S.sY + reach * 0.55, fist), lerp(0.22, 0.12, fist));
       _pL.set(1, -0.6, 0.3); _pR.set(-1, -0.2, -0.3);
-      _cd.set(-0.12, 1, 0.08);
+      _cd.set(-0.12, 1, 0.08); openL = false; _tm.set(-1, 0.3, 0);
     } else if (style === 'click') {
       // the club held aloft, other hand on hip, heels clicked at the top
       _tR.set(-S.sX - 0.08, S.sY + reach * 0.95, 0.04);
-      _tL.set(S.sX + 0.06, 0.06, 0.04); _pL.set(1, 0.2, -0.4); _pR.set(-1, -0.2, -0.3);
+      _tL.set(S.hipW + 0.04, 0.09, 0.03); _pL.set(1, 0.2, -0.6); aimL = true; _pR.set(-1, -0.2, -0.3);
       _cd.set(-0.1, 1, 0.1);
     } else if (style === 'hop') {
       // both hands up and waving, a happy little hop
       _tL.set(S.sX + 0.24 + wave, S.sY + reach * 0.72, 0.1); _tR.set(-S.sX - 0.24 - wave, S.sY + reach * 0.72, 0.1);
       _pL.set(1, -0.6, -0.2); _pR.set(-1, -0.6, -0.2);
-      _cd.set(-0.5, 1, 0.3);
+      _cd.set(-0.5, 1, 0.3); _tm.set(-1, 0, 0.1);
       _X.eye = 0.3;   // eyes screwed up with delight
     } else {
       // star jump: arms flung wide
       const w = 0.4 + 0.6 * smooth(0.15, 0.35, u) * (1 - smooth(0.7, 0.85, u));
       _tL.set(S.sX + reach * 0.62 * w, S.sY + reach * (0.35 + 0.45 * w), 0.06); _tR.set(-S.sX - reach * 0.62 * w, S.sY + reach * (0.35 + 0.45 * w), 0.06);
       _pL.set(0, -1, -0.4); _pR.set(0, -1, -0.4);
-      _cd.set(-0.6, 1, 0.1);
+      _cd.set(-0.6, 1, 0.1); _tm.set(0, 1, 0.3);
     }
     handsInTorso = true; polesInTorso = true;
     _cd.z += 0.15 * Math.sin(t * 11); _cd.normalize(); dirToRig(torso, _cd);
@@ -949,7 +808,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
     _co.copy(_v).addScaledVector(_cd, -0.05);
     _cf.set(0, 0, 1);
     orientClub(club, _co, _cd, _cf);
-    _X.up = 0.012; _X.tilt = -0.08; _X.open = (U.mouthOpen ?? 1.25) * (0.85 + 0.15 * air); _X.wide = 1.15;
+    _X.up = 0.012; _X.tilt = -0.08; _X.open = 1.25 * (0.85 + 0.15 * air); _X.wide = 1.15;
     if (_X.eye === 1) _X.eye = 1.12;
   } else if (mode === 'sulk') {
     // a sharp breath in, then a long heavy slump; a shake of the head; and each their own grump
@@ -975,12 +834,12 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
       const palm = pulse(0.42, 0.52, 0.88, 0.98, u);
       if (palm > 0) {
         _v.set(0.02, 0.18, 0.15); headToRig(head, torso, _v);
-        _tL.lerp(_v, palm); _pL.set(1, -0.5, 0.3);
+        _tL.lerp(_v, palm); _pL.set(1, -0.5, 0.3); if (palm > 0.4) { aimL = true; _aim.set(-0.85, 0.55, 0.1); _tm.set(0.4, 0.9, 0); }
         head.rotation.x += 0.12 * palm; _X.eye = lerp(0.62, 0.1, palm);
       }
     } else if (style === 'tut') {
       // hand on hip, tut-tut-tut
-      _tL.set(S.sX + 0.1, S.hipY + 0.06, 0.06); _pL.set(1, 0, -0.3);
+      _tL.set(S.hipW + 0.04, S.hipY + 0.09, 0.05); _pL.set(1, 0, -0.5); aimL = true;
       head.rotation.y = 0.22 * Math.sin(t * 9) * pulse(0.4, 0.45, 0.85, 0.9, u);
       _X.tilt = 0.12; _X.frown = true; _X.ly = 0; _X.eye = 0.8;
     } else if (style === 'stomp') {
@@ -994,7 +853,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
       // chin up, turned away: harrumph
       U._huff = pulse(0.0, 0.08, 0.3, 0.5, u);
       head.rotation.x = -0.25 - 0.1 * U._huff; head.rotation.y = 0.5 + 0.08 * shake;
-      _v.set(0.05, 0.1, -0.2); torsoToRig(torso, _v); _tL.copy(_v); _pL.set(1, 0, 0.2);
+      _v.set(0.05, 0.1, -0.2); torsoToRig(torso, _v); _tL.copy(_v); _pL.set(1, 0, 0.2); aimL = true; _aim.set(-1, -0.15, 0.1); _tm.set(0, 1, 0);
       _X.tilt = 0.3; _X.frown = true; _X.ly = 0; _X.lx = -1; _X.eye = 0.8;
     } else if (style === 'droop') {
       // the head is very heavy today
@@ -1005,6 +864,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
     const sc = (t % 3.6) / 0.7;
     if (sc < 1 && style !== 'stomp') { legL.hip.rotation.x -= 0.3 * Math.sin(sc * Math.PI); legL.knee.rotation.x += 0.25 * Math.sin(sc * Math.PI); }
     feetFlat(legR); legL.ankle.rotation.x = -(legL.hip.rotation.x + legL.knee.rotation.x) * 0.6;
+    gripR = -1;
     // the club drags behind on the ground
     const gy = BALL_R * 0.4, dy = _tR.y - gy;
     const back = Math.sqrt(Math.max(0, S.club * S.club - dy * dy));
@@ -1029,11 +889,12 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
     if (style === 'lean' || style === 'wave') {
       // leaning on the club, planted out front-right; left hand on the hip
       _cd.set(-0.1, -1, 0.12).normalize(); _cf.set(0, 0, 1);
-      _co.set(-(S.sX + 0.17), 0.015, 0.3).addScaledVector(_cd, -S.club);
+      gripR = -1; aimL = true;
+      _co.set(-(S.sX + 0.13), 0.015, 0.3).addScaledVector(_cd, -S.club);
       orientClub(club, _co, _cd, _cf);
       _tR.copy(_co).addScaledVector(_cd, 0.035);
-      _tL.set(S.sX + 0.02, S.hipY + 0.07, 0.07);
-      _pL.set(1, 0.1, -0.4); _pR.set(-1, -0.3, -0.6);
+      _tL.set(S.hipW + 0.04, S.hipY + 0.09, 0.04);
+      _pL.set(1, 0.1, -0.7); _pR.set(-1, -0.3, -0.6);
       if (style === 'lean') {
         torso.rotation.x = S.hunch - 0.03 + 0.015 * br;   // chest out
         // now and then: a cool tip of the visor and a grin
@@ -1041,7 +902,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
         if (tip > 0) {
           head.rotation.x += 0.1 * tip * (1 + Math.sin(t * 6) * 0.3); head.rotation.y *= 1 - tip;
           _v.set(0.06, 0.2, 0.17); headToRig(head, torso, _v);
-          _tL.lerp(_v, tip); _pL.set(1, -0.1, -0.2);
+          _tL.lerp(_v, tip); _pL.set(1, -0.1, -0.2); if (tip > 0.4) { _aim.set(-0.75, 0.65, 0.1); _tm.set(-0.5, 0.2, -0.8); }
           _X.open = 0.6 + 0.25 * tip; _X.up = 0.005 * tip;
         }
       }
@@ -1051,7 +912,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
           _v.set(S.sX + 0.28 + 0.1 * Math.sin(t * 9) * up, S.sY + reach * 0.75, 0.12);
           torsoToRig(torso, _v);
           _tL.lerp(_v, up);
-          _pL.set(1, -0.4, 0);
+          _pL.set(1, -0.4, 0); if (up > 0.4) { aimL = false; _tm.set(-1, 0.2, 0); }
           head.rotation.z = 0.12 * up * Math.sin(t * 4.5);
           _X.open = 0.6 + 0.4 * up; _X.up = 0.006 * up;
         } else head.rotation.z = 0.05 * Math.sin(t * 2.1);   // the big head wobbles a bit
@@ -1061,8 +922,8 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
       _cd.set(0, -1, 0.12).normalize(); _cf.set(0, 0, 1);
       _co.set(0.0, 0.015, 0.36).addScaledVector(_cd, -S.club);
       orientClub(club, _co, _cd, _cf);
-      _tR.copy(_co).addScaledVector(_cd, 0.06);
-      _tL.copy(_co); _tL.y += 0.025; _tL.z -= 0.01;
+      _tR.copy(_co).addScaledVector(_cd, 0.06); gripR = -1;
+      _tL.copy(_co); _tL.y += 0.035; _tL.z -= 0.012; aimL = true; _aim.set(-0.9, -0.25, 0.25); _tm.set(0, 0, -1);
       _pL.set(1, -0.2, 0); _pR.set(-1, -0.2, 0);
       torso.rotation.x = S.hunch + 0.08 + 0.02 * br;
       torso.rotation.z += 0.035 * Math.sin(t * 2.3);
@@ -1086,7 +947,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
       _X.lx = head.rotation.y * 2;
       _tR.set(-S.sX - 0.03, S.sY + 0.02, 0.13);
       handsInTorso = true;
-      _tL.set(0.04, S.sY - 0.08, 0.15);
+      _tL.set(S.strap?.[0] ?? 0.04, S.strap?.[1] ?? S.sY - 0.08, S.strap?.[2] ?? 0.15); openL = false; _tm.set(-0.3, 1, 0);
       _pL.set(1, -0.5, 0.2); _pR.set(-1, -0.6, 0); polesInTorso = true;
       _cd.set(-0.18, 0.42, -1).normalize(); dirToRig(torso, _cd);
       _v.copy(_tR); torsoToRig(torso, _v);
@@ -1101,7 +962,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
       _co.set(-(S.sX + 0.2), 0.015, 0.2).addScaledVector(_cd, -S.club);
       orientClub(club, _co, _cd, _cf);
       _tR.copy(_co).addScaledVector(_cd, 0.035);
-      _pR.set(-1, -0.3, -0.3);
+      _pR.set(-1, -0.3, -0.3); gripR = -1; aimL = true; _aim.set(-1, -0.15, 0.1); _tm.set(0, 1, 0);
       // now and then a harrumph: chest puffed, chin snapped up
       const hp = pulse(0, 0.1, 0.5, 0.9, (t + 3) % 5.8);
       U._huff = hp;
@@ -1118,9 +979,16 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
 
   if (!handsInTorso) { rigToTorso(torso, _tL); rigToTorso(torso, _tR); }
   if (!polesInTorso) { dirToTorso(torso, _pL); dirToTorso(torso, _pR); }
-  solveArm(armL, _tL, _pL); solveArm(armR, _tR, _pR);
+  _ax.copy(_cd); dirToTorso(torso, _ax); _gl.copy(_ax).multiplyScalar(gripL); _ax.multiplyScalar(gripR);
+  // shoulders ride up with a raised arm
+  for (const [arm, T] of [[armL, _tL], [armR, _tR]]) { const up = clamp01((T.y - S.sY) / reach + 0.15); arm.shoulder.set(arm.s * (S.sX - 0.12 * S.sX * up), S.sY + 0.16 * S.UA * up, 0); }
+  solveArm(S, armL, _tL, _pL, gripL ? _gl : null, _tm, aimL ? _aim : null); solveArm(S, armR, _tR, _pR, _ax, _tm, null);
+  U.parts.openL.visible = openL; U.parts.fistL.visible = !openL;
 
   U.hips.rotation.set(torso.rotation.x * 0.3, torso.rotation.y * 0.45, torso.rotation.z * 0.5);
+  U.spine.quaternion.slerpQuaternions(U.hips.quaternion, torso.quaternion, 0.5);
+  // a skirt follows the legs, less than all the way
+  U.nodes.skirtL.rotation.x = legL.hip.rotation.x * 0.55 + legR.hip.rotation.x * 0.15; U.nodes.skirtR.rotation.x = legR.hip.rotation.x * 0.55 + legL.hip.rotation.x * 0.15;
   animateFace(U, t, seed);
   if (U.extra) U.extra(U, t, mode, ph, speed);
   U._lastT = t;
@@ -1130,7 +998,7 @@ export function animateGolfer(g, t, state = { mode: 'idle' }) {
 // A small transparent PNG data URL of the character's head and shoulders, for
 // the character-select card. Uses one short-lived offscreen renderer.
 let _pr = null, _prTimer = 0;
-const PORTRAIT = { pro: [1.4, 0.08], birdie: [1.7, 0.1], kid: [1.65, 0.16], bogey: [1.35, 0.1], mascot: [2.25, 0.2] };   // camera distance, aim above the neck
+const PORTRAIT = { pro: [1.45, 0.17], birdie: [1.3, 0.14], kid: [1.3, 0.14], bogey: [1.35, 0.17], mascot: [2.1, 0.32] };   // camera distance, aim above the neck
 export function buildGolferPortrait(id, { size = 192, tint } = {}) {
   if (!_pr) {
     const c = document.createElement('canvas');
@@ -1143,21 +1011,22 @@ export function buildGolferPortrait(id, { size = 192, tint } = {}) {
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight(0xfff0dc, 0x6a5a70, 1.4));
   const key = new THREE.DirectionalLight(0xffd9a8, 2.4); key.position.set(1.5, 2, 3); scene.add(key);
-  const g = buildGolfer(id, tint); scene.add(g);
-  animateGolfer(g, 0, { mode: 'idle' });
-  // face the camera, eyes on the viewer, no blink
-  const U = g.userData; U.head.rotation.y = 0.12;
-  if (U.face.eyes) { U.face.eyes.scale.y = 1; U.face.pupils.position.set(U.face.look * 0.6, 0, 0); }
-  if (U.face.blinkers) for (const m of U.face.blinkers) m.scale.y = 1;
+  const g = buildGolfer(id, tint), U = g.userData; scene.add(g);
+  animateGolfer(g, 0.6, { mode: 'idle' });
+  U.head.rotation.y = 0.12;                                      // toward the camera, eyes on the viewer
+  for (const e of ['eyeL', 'eyeR']) U.nodes[e].rotation.set(0, 0.16, 0);
+  // the sculpted meshes are shared by every golfer: draw throwaway views of them, and dispose only those
+  const mine = [];
+  g.traverse(o => { if (o.isMesh) { const s = o.geometry; o.geometry = new THREE.BufferGeometry(); for (const k in s.attributes) o.geometry.setAttribute(k, s.attributes[k]); o.geometry.setIndex(s.index); mine.push(o.geometry); } });
   g.updateMatrixWorld(true);
-  const P = PORTRAIT[g.userData.id];
-  const c = g.userData.head.getWorldPosition(new THREE.Vector3()); c.y += P[1];
+  const [dist, up] = PORTRAIT[U.id], c = U.head.getWorldPosition(new THREE.Vector3()); c.y += up;
   const cam = new THREE.PerspectiveCamera(30, 1, 0.05, 20);
-  const dist = P[0];
   cam.position.set(c.x + dist * 0.28, c.y + dist * 0.1, c.z + dist * 0.95); cam.lookAt(c);
   _pr.setClearColor(0x000000, 0);
   _pr.render(scene, cam);
   const url = _pr.domElement.toDataURL('image/png');
-  g.traverse(o => { if (o.isMesh) { o.geometry.dispose(); } });
+  for (const geo of mine) geo.dispose();
+  for (const m of Object.values(U.materials)) m.dispose();
+  U.skeleton.dispose();
   return url;
 }
