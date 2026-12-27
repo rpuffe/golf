@@ -1,14 +1,19 @@
 // Characters: Old Tom, the dead club pro whose ghost races you round the
-// course ("Par was his religion"). Procedural low-poly like the rest of the
-// scene: primitives only, no asset files.
+// course ("Par was his religion"), and the close-up of his face for the scare.
+// Both are sculpted (tools/sculpt/models/oldtom.mjs and scare.mjs) and skinned
+// to the joints this file poses.
 //
 // Space: origin at his feet, he faces +Z, ~1.75 m tall. In 'swing' mode the
 // rig turns side-on so the shot flies toward local +Z and the ball sits at
 // SWING_BALL (use oldTomAddress() to stand him at a ball). The ghost look is
-// one tiny rim-lit ShaderMaterial (fog-aware, no scene lights, no shadows),
-// instanced per colour so every part shares a single program.
+// one small rim-lit ShaderMaterial (fog-aware, no scene lights, no shadows).
+// Every part first writes depth only, then draws once in colour, so you see the
+// landscape through him but never his far arm through his chest.
 
 import * as THREE from 'three';
+import { loadModels, model, attachModel } from './models.js';
+
+await loadModels(['oldtom', 'scare']);
 
 export const GHOST_CYAN = 0x7ff6ff;
 // Ball centre (group-local) his club meets at k = SWING_IMPACT in 'swing' mode.
@@ -18,52 +23,87 @@ export const SWING_IMPACT = 0.55;
 // ---------------------------------------------------------------- material
 const VS = `
 #include <common>
+#include <skinning_pars_vertex>
 #include <fog_pars_vertex>
-varying vec3 vN; varying vec3 vV; varying vec2 vUv;
+attribute vec4 tint;
+varying vec3 vN; varying vec3 vV; varying vec3 vRest; varying vec4 vTint;
 void main(){
-  vUv = uv;
-  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-  vN = normalize(normalMatrix * normal);
-  vV = -mvPosition.xyz;
-  gl_Position = projectionMatrix * mvPosition;
+  vRest = position; vTint = tint;
+  #include <skinbase_vertex>
+  #include <beginnormal_vertex>
+  #include <skinnormal_vertex>
+  #include <defaultnormal_vertex>
+  #include <begin_vertex>
+  #include <skinning_vertex>
+  #include <project_vertex>
+  vN = transformedNormal; vV = -mvPosition.xyz;
   #include <fog_vertex>
 }`;
 const FS = `
 #include <common>
 #include <fog_pars_fragment>
-uniform vec3 uColor; uniform vec3 uRim; uniform vec3 uArgyleColor;
-uniform float uAlpha; uniform float uFade; uniform float uArgyle; uniform float uGlow;
-varying vec3 vN; varying vec3 vV; varying vec2 vUv;
+uniform vec3 uColor; uniform vec3 uRim; uniform vec3 uDeep; uniform float uAlpha; uniform float uFade; uniform float uGlow; uniform float uTime; uniform float uCrease; uniform vec3 uLight;
+varying vec3 vN; varying vec3 vV; varying vec3 vRest; varying vec4 vTint;
+float wisp(vec3 p) { return 0.5 + 0.25 * sin(p.x * 11.0 + sin(p.y * 7.0 - uTime * 0.9) * 2.0) + 0.25 * sin(p.y * 9.0 - uTime * 1.4 + p.z * 13.0 + sin(p.x * 6.0) * 1.5); }
 void main(){
-  vec3 n = normalize(vN); vec3 v = normalize(vV);
-  float rim = pow(1.0 - abs(dot(n, v)), 2.2);
-  vec3 c = uColor * (0.74 + 0.26 * (n.y * 0.5 + 0.5));
-  if (uArgyle > 0.0) {
-    vec2 p = vUv * vec2(uArgyle, uArgyle * 0.9);
-    vec2 q = vec2(p.x + p.y, p.x - p.y);
-    float chk = mod(floor(q.x) + floor(q.y), 2.0);
-    float line = 1.0 - smoothstep(0.03, 0.07, min(abs(fract(q.x) - 0.5), abs(fract(q.y) - 0.5)));
-    c = mix(c, uArgyleColor, chk * 0.55);
-    c = mix(c, vec3(1.0), line * 0.35);
-  }
-  c = mix(c, uRim * 1.25, rim) + uColor * uGlow;
-  gl_FragColor = vec4(c, clamp(uAlpha + rim * 0.4 + uGlow * 0.3, 0.0, 1.0) * uFade);
+  vec3 p = vRest, n = normalize(vN), v = normalize(vV), c = uColor * vTint.rgb;
+  float rim = pow(1.0 - abs(dot(n, v)), 2.7), ao = pow(vTint.a, uCrease), w = wisp(p), a = uAlpha;
+  PATTERN
+  float lit = dot(n, uLight); c *= 0.5 + 0.34 * lit + 0.24 * max(0.0, lit) * max(0.0, lit);
+  c = mix(uDeep, c, 0.25 + 0.75 * ao) * (0.92 + 0.16 * w);
+  c += uRim * 0.2 * pow(max(0.0, lit), 20.0) * ao;
+  c = mix(c, uRim * 1.2, rim * (0.35 + 0.65 * ao)) + uColor * uGlow;
+  gl_FragColor = vec4(c, clamp(a * (0.9 + 0.2 * w) + rim * 0.4 + (1.0 - ao) * 0.12 + uGlow * 0.3, 0.0, 1.0) * uFade);
   #include <colorspace_fragment>
   #include <fog_fragment>
 }`;
+// Paint, in bind-pose metres. Diamonds with dashed lines across them; hair in strands.
+const ARGYLE = `{
+    bool leg = p.y < 0.7; float ax = leg ? atan(abs(p.x) - 0.108, p.z) * 0.64 : atan(p.x, p.z) * 1.6, ay = leg ? p.y * 15.0 : p.y * 9.5;
+    vec2 q = vec2(ax * 2.0 + ay, ax * 2.0 - ay) * 0.5, f = abs(fract(q) - 0.5), e = fwidth(q) + 0.012;
+    vec2 s = smoothstep(vec2(0.25) - e, vec2(0.25) + e, f); float chk = s.x * s.y + (1.0 - s.x) * (1.0 - s.y);
+    vec2 on = (1.0 - smoothstep(vec2(0.012), vec2(0.012) + e, f)) * step(0.35, fract(q.yx * 5.0)); float dash = max(on.x, on.y);
+    float hem = leg ? step(0.327, p.y) : step(p.y, 0.89);
+    c = mix(c, vec3(0.07, 0.34, 0.5), chk * 0.62 * (1.0 - hem)); c = mix(c, vec3(1.0), dash * 0.5 * (1.0 - hem)); c *= 1.0 - hem * 0.3 * step(0.5, fract(atan(p.x - (leg ? sign(p.x) * 0.108 : 0.0), p.z) * (leg ? 5.0 : 11.0)));
+  }`;
+const STRANDS = `{ float x = abs(p.x), h = FLOW + 0.0035 * sin(x * 60.0 + p.z * 45.0); float s = sin(h * DENSE) * 0.6 + sin(h * DENSE * 2.3 + x * 30.0) * 0.4; c *= 0.86 + 0.17 * s; }`;
+const strands = (flow, dense) => STRANDS.replace('FLOW', `(${flow})`).replaceAll('DENSE', dense.toFixed(1));
+const FEET = 'a *= mix(0.3, 1.0, smoothstep(0.0, 0.5, p.y + (w - 0.5) * 0.25));';   // he thins out toward the grass
 
-function ghostMat(color, { alpha = 0.6, rim = 0xb4fbff, argyle = 0, argyleColor = 0x2a8fb0, glow = 0, fade, depthWrite = true } = {}) {
+function ghostMat(color, { alpha = 0.6, rim = 0xb4fbff, deep = 0x0b3f58, crease = 1.2, glow = 0, light = [-0.45, 0.6, 0.66], fade, time, pattern = '' } = {}) {
   return new THREE.ShaderMaterial({
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-      uColor: { value: new THREE.Color(color) }, uRim: { value: new THREE.Color(rim) },
-      uArgyleColor: { value: new THREE.Color(argyleColor) },
-      uAlpha: { value: alpha }, uArgyle: { value: argyle }, uGlow: { value: glow },
-      uFade: fade,                        // shared {value} so one write fades the whole ghost
+      uColor: { value: new THREE.Color(color) }, uRim: { value: new THREE.Color(rim) }, uDeep: { value: new THREE.Color(deep) },
+      uAlpha: { value: alpha }, uGlow: { value: glow }, uCrease: { value: crease }, uLight: { value: new THREE.Vector3(...light).normalize() },
+      uFade: fade, uTime: time,           // shared {value}s, so one write fades or stirs the whole ghost
     },
-    vertexShader: VS, fragmentShader: FS,
-    transparent: true, depthWrite, fog: true,
+    vertexShader: VS, fragmentShader: FS.replace('PATTERN', pattern),
+    transparent: true, depthWrite: false, fog: true,
   });
+}
+// the depth-only pass runs the same vertex shader, so both passes land on the same pixels
+const depthMat = () => new THREE.ShaderMaterial({ vertexShader: VS.replace(/#include <fog\w*>/g, ''), fragmentShader: 'void main(){ gl_FragColor = vec4(0.0); }', transparent: true, colorWrite: false });
+/** Skin a ghost: colour meshes at renderOrder 1 over a depth pass at 0, glows either side. No shadows. */
+function ghostSkin(name, root, nodes, mats) {
+  const { parts } = attachModel(name, root, nodes, mats, { shadow: false }), depth = depthMat();
+  for (const m of Object.values(parts)) {
+    m.renderOrder = 1;
+    const d = new THREE.SkinnedMesh(m.geometry, depth); d.bindMode = m.bindMode; d.skeleton = m.skeleton; d.updateMatrixWorld = m.updateMatrixWorld; d.frustumCulled = false; d.renderOrder = 0; root.add(d);
+  }
+  return parts;
+}
+/** One Object3D per bone at its bind position; parents[bone] names its parent (default: root). */
+function joints(name, root, parents, scales = {}) {
+  const at = Object.fromEntries(model(name).bones.map(([b, p]) => [b, new THREE.Vector3(...p)])), J = {};
+  const make = b => {
+    if (J[b]) return J[b];
+    const up = parents[b], o = J[b] = new THREE.Object3D(), parent = up ? make(up) : root; o.name = b;
+    o.position.copy(at[b]); if (up) o.position.sub(at[up]).divideScalar(scales[up] ?? 1); o.scale.setScalar(scales[b] ?? 1);
+    o.userData.rest = o.position.clone(); parent.add(o); return o;
+  };
+  Object.keys(at).forEach(make);
+  return J;
 }
 
 let _glow = null;
@@ -81,53 +121,6 @@ function glowSprite(color, opacity) {
   return s;
 }
 
-// One half of the walrus moustache (tip on +x); mirror with scale.x = -1.
-let _tash = null;
-function tashGeo() {
-  if (_tash) return _tash;
-  const s = new THREE.Shape();
-  s.moveTo(0, 0.014);
-  s.bezierCurveTo(0.03, 0.026, 0.07, 0.016, 0.095, -0.018);
-  s.bezierCurveTo(0.112, -0.04, 0.12, -0.075, 0.112, -0.102);
-  s.bezierCurveTo(0.098, -0.078, 0.084, -0.052, 0.06, -0.04);
-  s.bezierCurveTo(0.04, -0.03, 0.02, -0.034, 0, -0.028);
-  s.lineTo(0, 0.014);
-  _tash = new THREE.ExtrudeGeometry(s, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.006, bevelSegments: 2, curveSegments: 8 });
-  _tash.translate(0, 0, -0.006);
-  return _tash;
-}
-function buildTash(mat, scale = 1) {
-  const g = new THREE.Group();
-  const a = new THREE.Mesh(tashGeo(), mat); a.rotation.y = 0.42;
-  const b = new THREE.Mesh(tashGeo(), mat); b.scale.x = -1; b.rotation.y = -0.42;
-  g.add(a, b); g.scale.setScalar(scale);
-  return { g, a, b };
-}
-
-// Translucent self-sorting: big "core" volumes draw first (renderOrder 0) and
-// write depth, so details (face, arms, cap, club; renderOrder 1) on the far side
-// of the body are hidden instead of showing through - from behind you see the
-// back of his head, not his moustache. Glows go first / last. No shadows: ghost.
-function layer(root, core, under, over) {
-  root.traverse(m => { if (m.isMesh) { m.renderOrder = 1; m.castShadow = m.receiveShadow = false; } });
-  for (const m of core) m.renderOrder = 0;
-  if (under) under.renderOrder = -1;
-  for (const m of over) m.renderOrder = 2;
-}
-
-// Flat cap: a squashed hemisphere crown, a half-disc brim, a button.
-function buildCap(mat, r = 0.135) {
-  const g = new THREE.Group();
-  const crown = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat);
-  crown.scale.set(1.02, 0.5, 1.1); crown.position.z = r * 0.12;
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.88, r * 0.88, r * 0.09, 14, 1, false, -Math.PI / 2, Math.PI), mat);
-  brim.scale.z = 0.95; brim.position.set(0, r * 0.03, r * 0.62); brim.rotation.x = 0.12;
-  const button = new THREE.Mesh(new THREE.SphereGeometry(r * 0.11, 6, 4), mat);
-  button.position.set(0, r * 0.5, r * 0.14);
-  g.add(crown, brim, button);
-  return { g, crown, brim };
-}
-
 // ---------------------------------------------------------------- Old Tom
 const UA = 0.3, FA = 0.29;                 // upper arm / forearm (joint to joint)
 const HIP_Y = 0.88, SHOULDER = new THREE.Vector3(0.19, 0.44, 0), HEAD_S = 1.15;
@@ -140,96 +133,28 @@ _D.normalize();                            // shoulders -> ball, in the swing pl
 const _B = new THREE.Vector3(-1, 0, 0);    // away from target (rig space)
 
 export function buildOldTom() {
-  const fade = { value: 1 };
+  const fade = { value: 1 }, time = { value: 0 }, o = { fade, time };
   const M = {
-    skin: ghostMat(0xd8fcff, { alpha: 0.56, fade }),
-    shirt: ghostMat(0xc4f6fc, { alpha: 0.55, fade }),
-    vest: ghostMat(0x5ed6e6, { alpha: 0.62, argyle: 7, argyleColor: 0x1f86a8, fade }),
-    knick: ghostMat(0x93e4ee, { alpha: 0.52, fade }),
-    shoe: ghostMat(0x3fb0c8, { alpha: 0.42, fade }),
-    sock: ghostMat(0xb6f4fa, { alpha: 0.48, argyle: 5, argyleColor: 0x2f9fbd, fade }),
-    cap: ghostMat(0x3fb0c8, { alpha: 0.7, fade }),
-    hair: ghostMat(0xffffff, { alpha: 0.88, rim: 0xffffff, fade }),
-    dark: ghostMat(0x052433, { alpha: 0.9, rim: 0x0d4a60, fade }),
-    eye: ghostMat(0x052433, { alpha: 0.92, rim: 0x0d4a60, fade }),
-    club: ghostMat(0xc8fbff, { alpha: 0.72, fade }),
+    cloth: ghostMat(0xffffff, { alpha: 0.66, pattern: FEET, ...o }), argyle: ghostMat(0x58c8dc, { alpha: 0.68, pattern: ARGYLE + FEET, ...o }),
+    hair: ghostMat(0xffffff, { alpha: 0.94, rim: 0xffffff, deep: 0x3b93ae, pattern: strands('p.z > 0.05 && p.y < 1.62 ? p.y + 0.07 * smoothstep(0.04, 0.15, x) - 0.05 * smoothstep(0.15, 0.19, x) : p.y > 1.64 && p.z > 0.06 ? x * 0.8 - p.y * 0.7 : p.y * 0.5 + atan(p.x, p.z) * 0.06', 950), ...o }), dark: ghostMat(0x052433, { alpha: 0.94, rim: 0x0d4a60, deep: 0x021018, ...o }),
   };
   const g = new THREE.Group(); g.name = 'OldTom';
   const rig = new THREE.Group(); g.add(rig);
+  const J = joints('oldtom', rig, { torso: '', head: 'torso', jaw: 'head', mouth: 'head', cap: 'head', tashL: 'head', tashR: 'head', browL: 'head', browR: 'head', eyeL: 'head', eyeR: 'head', upL: 'torso', upR: 'torso', foL: 'torso', foR: 'torso', handL: 'torso', handR: 'torso' }, { head: HEAD_S });
+  const { torso, head, club } = J;
+  // arms hang from the bind elbow the sculpt was made with, then are solved to the hands every frame
+  const mkArm = s => { const a = { up: J['up' + s], fo: J['fo' + s], hand: J['hand' + s], shoulder: J['up' + s].userData.rest.clone(), reach: 0 }; poseArm(a, a.fo.userData.rest, a.hand.userData.rest); return a; };
+  const armL = mkArm('L'), armR = mkArm('R');
+  ghostSkin('oldtom', rig, J, M);
 
-  // legs: plus-fours bagging over the knee, argyle socks, brogues
-  const knickGeo = new THREE.LatheGeometry([[0.001, 0.35], [0.05, 0.355], [0.095, 0.39], [0.118, 0.47], [0.112, 0.6], [0.1, 0.74], [0.11, 0.9]].map(p => new THREE.Vector2(p[0], p[1])), 12);
-  const sockGeo = new THREE.CylinderGeometry(0.048, 0.04, 0.32, 10);
-  const shoeGeo = new THREE.SphereGeometry(0.06, 10, 6);
-  const legs = {};
-  for (const [s, key] of [[1, 'L'], [-1, 'R']]) {
-    const k = new THREE.Mesh(knickGeo, M.knick); k.position.x = s * 0.1;
-    const sock = new THREE.Mesh(sockGeo, M.sock); sock.position.set(s * 0.1, 0.22, 0);
-    const shoe = new THREE.Mesh(shoeGeo, M.shoe); shoe.scale.set(0.9, 0.55, 1.7); shoe.position.set(s * 0.1, 0.035, 0.045);
-    rig.add(k, sock, shoe);
-    legs[key] = k;
-  }
-
-  // torso: a pot-bellied argyle jersey, lathed
-  const torso = new THREE.Group(); torso.position.y = HIP_Y; rig.add(torso);
-  const torsoGeo = new THREE.LatheGeometry([[0.001, -0.07], [0.16, -0.06], [0.2, 0.05], [0.218, 0.17], [0.205, 0.3], [0.19, 0.4], [0.16, 0.47], [0.09, 0.53], [0.001, 0.545]].map(p => new THREE.Vector2(p[0], p[1])), 16);
-  const jersey = new THREE.Mesh(torsoGeo, M.vest); jersey.scale.z = 0.82;
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.09, 8), M.skin); neck.position.y = 0.54;
-  const tie = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.15, 0.02), M.cap); tie.position.set(0, 0.44, 0.13); tie.rotation.x = -0.45;
-  torso.add(jersey, neck, tie);
-
-  // arms: two capsules each, solved to the hands every frame
-  const upGeo = new THREE.CapsuleGeometry(0.046, UA, 3, 8), foGeo = new THREE.CapsuleGeometry(0.038, FA, 3, 8);
-  const handGeo = new THREE.SphereGeometry(0.046, 8, 6);
-  const mkArm = s => {
-    const up = new THREE.Mesh(upGeo, M.shirt), fo = new THREE.Mesh(foGeo, M.shirt), hand = new THREE.Mesh(handGeo, M.skin);
-    torso.add(up, fo, hand);
-    return { up, fo, hand, shoulder: new THREE.Vector3(s * SHOULDER.x, SHOULDER.y, SHOULDER.z) };
-  };
-  const armL = mkArm(1), armR = mkArm(-1);
-
-  // head
-  const head = new THREE.Group(); head.position.set(0, 0.555, 0.01); head.scale.setScalar(HEAD_S); torso.add(head);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 12), M.skin); skull.position.y = 0.13; skull.scale.set(0.95, 1.05, 1);
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), M.skin); nose.position.set(0, 0.125, 0.115); nose.scale.set(0.9, 1.1, 1.05);
-  const earGeo = new THREE.SphereGeometry(0.03, 8, 6);
-  const earL = new THREE.Mesh(earGeo, M.skin); earL.scale.set(0.45, 1, 0.8); earL.position.set(0.108, 0.125, -0.005);
-  const earR = earL.clone(); earR.position.x = -0.108;
-  const eyeGeo = new THREE.SphereGeometry(0.017, 8, 6);
-  const eyeL = new THREE.Mesh(eyeGeo, M.eye); eyeL.position.set(0.042, 0.158, 0.098);
-  const eyeR = eyeL.clone(); eyeR.position.x = -0.042;
-  const browGeo = new THREE.CapsuleGeometry(0.015, 0.045, 2, 6);
-  const browL = new THREE.Mesh(browGeo, M.hair); browL.position.set(0.046, 0.188, 0.1); browL.rotation.z = Math.PI / 2 - 0.28;
-  const browR = new THREE.Mesh(browGeo, M.hair); browR.position.set(-0.046, 0.188, 0.1); browR.rotation.z = Math.PI / 2 + 0.28;
-  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), M.dark); mouth.position.set(0, 0.062, 0.097); mouth.scale.set(1.2, 0.2, 0.55);
-  const jaw = new THREE.Group(); jaw.position.set(0, 0.075, 0.01);
-  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), M.skin); chin.position.set(0, -0.03, 0.06); chin.scale.set(1.15, 0.7, 0.9);
-  jaw.add(chin);
-  const tash = buildTash(M.hair); tash.g.position.set(0, 0.092, 0.112);
-  const cap = buildCap(M.cap); cap.g.position.set(0, 0.205, 0.0); cap.g.rotation.x = 0.13;
-  const eyeGlowL = glowSprite(GHOST_CYAN, 0); eyeGlowL.position.copy(eyeL.position).z += 0.032; eyeGlowL.scale.setScalar(0.05); eyeGlowL.visible = false;
-  const eyeGlowR = eyeGlowL.clone(); eyeGlowR.material = eyeGlowL.material; eyeGlowR.position.x = -eyeGlowL.position.x;
-  const face = new THREE.Object3D(); face.position.set(0, 0.13, 0.13);   // world anchor for the caller
-  head.add(skull, nose, earL, earR, eyeL, eyeR, browL, browR, mouth, jaw, tash.g, cap.g, eyeGlowL, eyeGlowR, face);
-
-  // the club: hickory shaft, mashie blade. Pivot = top of the grip, shaft along -Y.
-  const club = new THREE.Group(); rig.add(club);
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.015, 0.2, 8), M.cap); grip.position.y = -0.1;
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.72, 6), M.club); shaft.position.y = -0.56;
-  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.045, 0.024), M.club); blade.position.set(-0.034, -CLUB_LEN, 0);
-  club.add(grip, shaft, blade);
-
+  // glints keep his eyes alive; lamps replace them when he's angry
+  const eyeGlow = new THREE.SpriteMaterial({ map: glow(), color: GHOST_CYAN, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const glintMat = new THREE.SpriteMaterial({ map: glow(), color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false });
+  const eyeGlows = ['L', 'R'].map(s => { const e = J['eye' + s], l = new THREE.Sprite(eyeGlow), k = new THREE.Sprite(glintMat); l.position.set(0, 0, 0.034); l.scale.setScalar(0.06); k.position.set(-0.004, 0.006, 0.0125); k.scale.setScalar(0.0125); l.renderOrder = k.renderOrder = 2; e.add(l, k); return l; });
   // a soft halo so he reads at distance and at dusk
-  const halo = glowSprite(GHOST_CYAN, 0.24); halo.scale.set(1.6, 2.4, 1); halo.position.y = 0.95; rig.add(halo);
+  const halo = glowSprite(GHOST_CYAN, 0.24); halo.scale.set(1.6, 2.4, 1); halo.position.y = 0.95; halo.renderOrder = -1; rig.add(halo);
 
-  layer(rig, [skull, jersey, legs.L, legs.R], halo, [eyeGlowL, eyeGlowR]);
-
-  g.userData = {
-    rig, body: torso, torso, head, skull, face, jaw, mouth, chin, nose, eyeL, eyeR, eyeGlowL, eyeGlowR, browL, browR,
-    moustache: tash.g, moustacheL: tash.a, moustacheR: tash.b, cap: cap.g, capBrim: cap.brim,
-    armL, armR, handL: armL.hand, handR: armR.hand, club, clubHead: blade, legL: legs.L, legR: legs.R, halo,
-    materials: M, fade, swingBall: SWING_BALL.clone(), impactK: SWING_IMPACT,
-  };
+  g.userData = { rig, J, torso, head, jaw: J.jaw, mouth: J.mouth, cap: J.cap, armL, armR, club, eyeGlow, eyeGlows, halo, materials: M, fade, time };
   animateOldTom(g, 0, { mode: 'idle' });
   return g;
 }
@@ -247,22 +172,25 @@ export function oldTomAddress(g, ball, target) {
 export function setOldTomOpacity(g, o) { g.userData.fade.value = o; }
 
 // ---------------------------------------------------------------- animation
-const _up = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _e = new THREE.Vector3(), _p = new THREE.Vector3();
 const _tL = new THREE.Vector3(), _tR = new THREE.Vector3(), _pL = new THREE.Vector3(), _pR = new THREE.Vector3();
 const _co = new THREE.Vector3(), _cd = new THREE.Vector3(), _cf = new THREE.Vector3();
-const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
+const _h = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion();
-const EYE_DARK = new THREE.Color(0x052433), EYE_HOT = new THREE.Color(0x0e5566);   // sockets stay hollow; the sprites burn
+const EYE_DARK = new THREE.Color(0x052433), EYE_HOT = new THREE.Color(0x06303f);   // sockets stay hollow; the sprites burn
 const clamp01 = x => Math.min(1, Math.max(0, x));
 const smooth = (a, b, x) => { const u = clamp01((x - a) / (b - a)); return u * u * (3 - 2 * u); };
 const lerp = (a, b, u) => a + (b - a) * u;
 
-function seg(mesh, a, b, len) {
-  mesh.position.lerpVectors(a, b, 0.5);
-  _v.subVectors(b, a); const d = _v.length();
-  mesh.quaternion.setFromUnitVectors(_up, _v.divideScalar(d || 1));
-  mesh.scale.set(1, d / len, 1);
+// Aim an upper arm, forearm and hand down S -> E -> T, all hinged on the elbow's axis so the sleeve never twists.
+function limb(o, at, dir, hinge) {
+  o.position.copy(at); _y.copy(dir).negate(); _x.copy(hinge).addScaledVector(_y, -hinge.dot(_y)).normalize(); _z.crossVectors(_x, _y);
+  o.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+}
+function poseArm(arm, E, T) {
+  const up = _w.subVectors(E, arm.shoulder).normalize(), fo = _p.subVectors(T, E).normalize(), hinge = _h.crossVectors(up, fo);
+  if (hinge.lengthSq() < 1e-6) hinge.set(1, 0, 0).cross(up).cross(up).negate();   // a straight arm: any steady axis will do
+  hinge.normalize(); limb(arm.up, arm.shoulder, up, hinge); limb(arm.fo, E, fo, hinge); limb(arm.hand, T, fo, hinge);
 }
 // Two-bone arm: shoulder -> T (torso space), elbow bends toward pole.
 function solveArm(arm, T, pole) {
@@ -274,8 +202,7 @@ function solveArm(arm, T, pole) {
     _p.copy(pole).addScaledVector(_w, -pole.dot(_w)).normalize();
     _e.copy(S).addScaledVector(_w, along).addScaledVector(_p, h);
   }
-  seg(arm.up, S, _e, UA); seg(arm.fo, _e, T, FA);
-  arm.hand.position.copy(T);
+  poseArm(arm, _e, T);
 }
 // Club pivot at origin (rig space), shaft pointing along dir, face roughly toward face.
 function orientClub(club, origin, dir, face) {
@@ -303,23 +230,23 @@ function swingPose(k) {
 }
 
 export function animateOldTom(g, t, state = { mode: 'idle' }) {
-  const U = g.userData, { rig, torso, head, jaw, mouth, armL, armR, club } = U;
+  const U = g.userData, { rig, J, torso, head, jaw, mouth, armL, armR, club } = U, set = (o, dx = 0, dy = 0, dz = 0) => o.position.copy(o.userData.rest).add(_v.set(dx, dy, dz));
   const mode = state?.mode ?? 'idle', k = clamp01(state?.k ?? 0);
   // defaults; each mode overrides what it needs
   rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
-  torso.rotation.set(0, 0, 0); head.rotation.set(0, 0, 0); head.scale.setScalar(HEAD_S); head.position.set(0, 0.555, 0.01);
-  jaw.rotation.set(0, 0, 0); mouth.scale.set(1.2, 0.2, 0.55); mouth.position.set(0, 0.062, 0.097);
-  U.moustacheL.rotation.z = 0; U.moustacheR.rotation.z = 0; U.moustache.scale.setScalar(1);
-  U.browL.rotation.z = Math.PI / 2 - 0.28; U.browR.rotation.z = Math.PI / 2 + 0.28;
-  U.browL.position.y = U.browR.position.y = 0.188;
-  U.eyeL.scale.setScalar(1); U.eyeR.scale.setScalar(1);
-  U.cap.rotation.x = 0.13; U.cap.position.y = 0.205;
+  torso.rotation.set(0, 0, 0); head.rotation.set(0, 0, 0); head.scale.setScalar(HEAD_S); set(head);
+  jaw.rotation.set(0, 0, 0); mouth.scale.set(1, 0.3, 1); set(mouth);
+  for (const [s, k] of [['L', 1], ['R', -1]]) { J['tash' + s].rotation.z = 0; J['tash' + s].scale.setScalar(1); J['brow' + s].rotation.z = 0; set(J['brow' + s]); J['eye' + s].scale.setScalar(1); }
+  J.cap.rotation.x = -0.08; set(J.cap);
+  const tash = (l, r = -l) => { J.tashL.rotation.z = l; J.tashR.rotation.z = r; }, brows = (dy, tilt = 0) => { set(J.browL, 0, dy); set(J.browR, 0, dy); J.browL.rotation.z = tilt; J.browR.rotation.z = -tilt; };
+  armL.reach = armR.reach = 0;
   let eyeHot = 0;
   _pL.set(1, -0.6, -0.6); _pR.set(-1, -0.6, -0.6);   // elbows out and back
   let handsInTorso = false;
 
   if (mode === 'swing') {
-    const { a, h, f } = swingPose(k);
+    const { a, h, f } = swingPose(k), wind = Math.max(0, a / A_TOP), through = Math.max(0, a / A_FIN);
+    armL.reach = wind; armR.reach = through;
     rig.rotation.y = -Math.PI / 2;                     // side-on: rig +X (his left) becomes group +Z
     const shift = 0.06 * smooth(0.42, 0.6, k) - 0.02 * smooth(0.1, 0.4, k);
     rig.position.z = shift;                            // weight shift toward the target (group +Z)
@@ -340,7 +267,7 @@ export function animateOldTom(g, t, state = { mode: 'idle' }) {
     _pL.set(0.3, -1, 0); _pR.set(-0.3, -1, 0);
     // a twitch of satisfaction once it's struck
     const tw = smooth(0.62, 0.7, k) * (1 - smooth(0.8, 0.95, k));
-    U.moustacheL.rotation.z = 0.25 * tw; U.moustacheR.rotation.z = -0.25 * tw;
+    tash(0.25 * tw);
   } else if (mode === 'gloat') {
     rig.position.y = 0.22 + 0.06 * Math.sin(t * 3);
     rig.rotation.y = t * 1.6;
@@ -349,10 +276,9 @@ export function animateOldTom(g, t, state = { mode: 'idle' }) {
     torso.rotation.x = -0.12;
     head.rotation.x = -0.32 + 0.05 * Math.sin(t * 14);
     jaw.rotation.x = 0.28 + 0.18 * Math.sin(t * 14);   // "ho ho ho"
-    mouth.scale.set(1.1, 0.9 + 0.5 * Math.sin(t * 14), 0.6); mouth.position.y = 0.05;
-    U.moustache.scale.setScalar(1.05 + 0.04 * Math.sin(t * 14));
-    U.moustacheL.rotation.z = 0.3; U.moustacheR.rotation.z = -0.3;
-    U.browL.position.y = U.browR.position.y = 0.198;
+    mouth.scale.set(0.95, 0.75 + 0.35 * Math.sin(t * 14), 1); set(mouth, 0, -0.01);
+    J.tashL.scale.setScalar(1.05 + 0.04 * Math.sin(t * 14)); J.tashR.scale.copy(J.tashL.scale);
+    tash(0.3); brows(0.012);
     _tL.set(0.36, HIP_Y + 0.9 + pump, 0.1); _tR.set(-0.36, HIP_Y + 0.9 - pump, 0.1);
     _cd.set(-0.35, 1, 0.15).normalize(); _cf.set(0, 0, 1);
     _co.copy(_tR).addScaledVector(_cd, -0.05);
@@ -363,16 +289,14 @@ export function animateOldTom(g, t, state = { mode: 'idle' }) {
     rig.position.set(Math.sin(t * 53) * shake, 0.06 * (1 - e), 0.55 * e);
     torso.rotation.x = 0.72 * e;
     head.rotation.x = -0.6 * e + Math.sin(t * 41) * shake * 3;
-    U.cap.rotation.x = 0.13 - 0.55 * e; U.cap.position.y = 0.205 + 0.07 * e;   // cap pops up in fright
+    J.cap.rotation.x = -0.08 - 0.45 * e; set(J.cap, 0, 0.07 * e);   // cap pops up in fright
     head.rotation.z = Math.sin(t * 37) * shake * 4;
     head.scale.setScalar(HEAD_S * (1 + 1.3 * e));
-    head.position.y = 0.555 - 0.03 * e;
+    set(head, 0, -0.03 * e);
     jaw.rotation.x = 0.75 * e;
-    mouth.scale.set(1.2 + 0.3 * e, 0.2 + 2.2 * e, 0.55); mouth.position.set(0, 0.062 - 0.04 * e, 0.097 - 0.012 * e);
-    U.moustacheL.rotation.z = 0.35 * e; U.moustacheR.rotation.z = -0.35 * e;
-    U.browL.rotation.z = Math.PI / 2 - 0.28 + 0.7 * e; U.browR.rotation.z = Math.PI / 2 + 0.28 - 0.7 * e;   // kindly -> furious
-    U.browL.position.y = U.browR.position.y = 0.188 - 0.01 * e;
-    U.eyeL.scale.set(1 + 0.6 * e, 1 + 0.9 * e, 1); U.eyeR.scale.set(1 + 0.6 * e, 1 + 0.9 * e, 1);
+    mouth.scale.set(1 + 0.25 * e, 0.3 + 1.1 * e, 1); set(mouth, 0, -0.03 * e, -0.008 * e);
+    tash(0.35 * e); brows(-0.01 * e, 0.6 * e);   // kindly -> furious
+    J.eyeL.scale.set(1 + 0.5 * e, 1 + 0.7 * e, 1); J.eyeR.scale.copy(J.eyeL.scale);
     eyeHot = e;
     // claws forward at face height (torso space), fingers trembling
     _tL.set(0.24, 0.52 + Math.sin(t * 47) * shake, 0.5); _tR.set(-0.24, 0.52 + Math.sin(t * 43) * shake, 0.5);
@@ -400,70 +324,55 @@ export function animateOldTom(g, t, state = { mode: 'idle' }) {
     const ph = (t + 1.3) % 3.7;
     if (ph < 0.45) {
       const tw = Math.sin(ph / 0.45 * Math.PI * 4) * (1 - ph / 0.45);
-      U.moustacheL.rotation.z = 0.28 * tw;
-      U.moustacheR.rotation.z = -0.14 * tw;
-      U.browL.position.y = 0.188 + 0.006 * Math.abs(tw);
+      tash(0.28 * tw, -0.14 * tw); set(J.browL, 0, 0.006 * Math.abs(tw));
     }
   }
 
   if (!handsInTorso) { rigToTorso(torso, _tL); rigToTorso(torso, _tR); }
   dirToTorso(torso, _pL); dirToTorso(torso, _pR);
+  for (const [a, s] of [[armL, 1], [armR, -1]]) a.shoulder.copy(a.up.userData.rest).add(_v.set(s * -0.07, -0.03, 0.13).multiplyScalar(a.reach));   // the far shoulder rolls round in front of the chest
   solveArm(armL, _tL, _pL); solveArm(armR, _tR, _pR);
 
   // eyes: dark beads -> burning lamps
-  const em = U.materials.eye.uniforms;
+  U.time.value = t;
+  const em = U.materials.dark.uniforms;
   em.uColor.value.copy(EYE_DARK).lerp(EYE_HOT, eyeHot); em.uGlow.value = eyeHot * 0.25;
-  U.eyeGlowL.visible = U.eyeGlowR.visible = eyeHot > 0.01;
-  U.eyeGlowL.material.opacity = eyeHot * (0.85 + 0.15 * Math.sin(t * 50));
+  for (const l of U.eyeGlows) l.visible = eyeHot > 0.01;
+  U.eyeGlow.opacity = eyeHot * (0.85 + 0.15 * Math.sin(t * 50));
   U.halo.material.opacity = 0.24 + 0.16 * eyeHot;
 }
 
 // ---------------------------------------------------------------- jumpscare face
+// Dead skin: blotches, bruised sockets and cheeks, forehead furrows, and cracks that follow the bone.
+const ROT = `if (p.y < 0.24) {
+    float x = abs(p.x), m = wisp(p * 3.1) * wisp(p.zxy * 5.3); c *= 0.62 + 0.7 * m;
+    float hollow = smoothstep(0.088, 0.052, length((vec2(x, p.y) - vec2(0.088, 0.052)) * vec2(1.0, 1.1))) * smoothstep(0.21, 0.17, p.z);
+    float run = smoothstep(0.02, 0.006, abs(x - 0.09 - 0.012 * sin(p.y * 45.0 + p.x * 8.0))) * smoothstep(-0.17, -0.02, p.y) * step(p.y, 0.05);   // it has wept black
+    hollow = max(hollow, max(0.75 * run * step(0.0, p.z), 0.7 * smoothstep(0.1, 0.02, length((vec2(x, p.y) - vec2(0.15, -0.15)) * vec2(1.6, 0.8)))));
+    c = mix(c, uDeep, hollow); ao *= 1.0 - hollow;
+    float fy = (p.y - 0.2) + x * 0.12 * sin(x * 30.0), fur = abs(fract(fy * 27.0 + 0.5) - 0.5) / 27.0;
+    c = mix(c, uDeep, 0.65 * smoothstep(0.0042, 0.0012, fur) * smoothstep(0.17, 0.19, p.y) * smoothstep(0.15, 0.09, x));
+    float k = abs(sin(p.x * 23.0 + sin(p.y * 31.0) * 1.7 + sin(p.z * 27.0)) + 0.6 * sin(p.y * 37.0 + sin(p.x * 41.0) * 1.3)); c = mix(c, uDeep, 0.4 * smoothstep(0.1, 0.0, k) * wisp(p * 5.0));
+    c = mix(c, uDeep, 0.7 * smoothstep(0.013, 0.004, abs(p.x) - 0.0) * smoothstep(0.09, 0.12, p.y) * smoothstep(0.17, 0.14, p.y));
+  }`;
 // A separate, more grotesque close-up head. Origin at the face centre, it looks
 // down +Z and is ~0.7 m tall: parent it to the camera at (0, 0, -0.6) (the camera
 // must itself be in the scene) and toggle .visible. Drive it with animateScareFace.
 export function buildScareFace() {
-  const fade = { value: 1 };
+  const fade = { value: 1 }, time = { value: 0 }, o = { fade, time };
   const M = {
-    skin: ghostMat(0x8fe3ee, { alpha: 0.74, rim: 0xd8ffff, fade }),
-    hair: ghostMat(0xf2ffff, { alpha: 0.92, rim: 0xffffff, fade }),
-    cap: ghostMat(0x2a93ad, { alpha: 0.8, fade }),
-    hole: ghostMat(0x010d15, { alpha: 0.95, rim: 0x063346, fade }),
-    shade: ghostMat(0x0b3a4a, { alpha: 0.45, rim: 0x8fe3ee, fade }),
-    eye: ghostMat(0xeaffff, { alpha: 1, rim: 0xffffff, glow: 1.4, fade }),
-    tooth: ghostMat(0xe8fff0, { alpha: 0.95, fade }),
+    skin: ghostMat(0xffffff, { alpha: 0.82, rim: 0xc8ffff, deep: 0x010d15, crease: 2.6, light: [0.1, -0.6, 0.75], pattern: ROT, ...o }),
+    dark: ghostMat(0xffffff, { alpha: 0.97, rim: 0x063346, deep: 0x010a10, ...o }),
+    teeth: ghostMat(0xffffff, { alpha: 0.97, rim: 0xffffff, deep: 0x2a7086, pattern: 'c *= 0.55 + 0.45 * smoothstep(0.0, 0.05, abs(p.y + 0.257) - 0.06);', ...o }),
+    hair: ghostMat(0xcdeef2, { alpha: 0.95, rim: 0xd8ffff, deep: 0x123f52, crease: 1.5, light: [0.1, -0.55, 0.8], pattern: strands('p.z > 0.08 && p.y < 0.05 ? p.y + 0.05 * smoothstep(0.03, 0.12, x) + 0.17 * smoothstep(0.1, 0.21, x) : p.y > 0.1 && p.z > 0.06 ? x * 0.75 - p.y * 0.7 : p.y - 0.4 * x', 620), ...o }),
   };
   const g = new THREE.Group(); g.name = 'OldTomScare';
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.25, 22, 16), M.skin); skull.scale.set(0.84, 1.22, 0.8);
-  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 10), M.skin); chin.position.set(0, -0.42, 0.02); chin.scale.set(0.95, 0.62, 0.85);
-  const cheekGeo = new THREE.SphereGeometry(0.07, 10, 8);
-  const cheekL = new THREE.Mesh(cheekGeo, M.shade); cheekL.position.set(0.125, -0.1, 0.15); cheekL.scale.set(0.55, 1.2, 0.4);
-  const cheekR = new THREE.Mesh(cheekGeo, M.shade); cheekR.position.set(-0.125, -0.1, 0.15); cheekR.scale.set(0.55, 1.2, 0.4);
-  const sockGeo = new THREE.SphereGeometry(0.08, 12, 10);
-  const sockL = new THREE.Mesh(sockGeo, M.hole); sockL.position.set(0.092, 0.07, 0.17); sockL.scale.set(0.8, 1.1, 0.5); sockL.rotation.z = 0.5;
-  const sockR = new THREE.Mesh(sockGeo, M.hole); sockR.position.set(-0.092, 0.07, 0.17); sockR.scale.set(0.9, 0.95, 0.5); sockR.rotation.z = -0.25;
-  const pupGeo = new THREE.SphereGeometry(0.016, 10, 8);
-  const eyeL = new THREE.Mesh(pupGeo, M.eye); eyeL.position.set(0.094, 0.055, 0.205);
-  const eyeR = new THREE.Mesh(pupGeo, M.eye); eyeR.position.set(-0.094, 0.055, 0.205);
-  const glowL = glowSprite(GHOST_CYAN, 0.9); glowL.position.set(0.094, 0.055, 0.23); glowL.scale.setScalar(0.16);
-  const glowR = glowSprite(GHOST_CYAN, 0.9); glowR.position.set(-0.094, 0.055, 0.23); glowR.scale.setScalar(0.16);
-  const browGeo = new THREE.CapsuleGeometry(0.028, 0.11, 2, 8);
-  const browL = new THREE.Mesh(browGeo, M.hair); browL.position.set(0.09, 0.17, 0.2); browL.rotation.z = Math.PI / 2 + 0.5;
-  const browR = new THREE.Mesh(browGeo, M.hair); browR.position.set(-0.09, 0.17, 0.2); browR.rotation.z = Math.PI / 2 - 0.5;
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), M.skin); nose.position.set(0, -0.01, 0.215); nose.scale.set(0.85, 1.2, 0.9);
-  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), M.hole); mouth.position.set(0, -0.27, 0.13); mouth.scale.set(0.78, 1.6, 0.5);
-  const throat = glowSprite(GHOST_CYAN, 0.35); throat.position.set(0, -0.3, 0.19); throat.scale.set(0.12, 0.2, 1);
-  const teeth = new THREE.Group(); teeth.position.set(0, -0.27, 0.165);
-  const toothGeo = new THREE.ConeGeometry(0.014, 0.05, 4);
-  // crooked upper fangs hang from the top of the mouth, two stumps poke up from below
-  [[-0.04, 0.115, Math.PI + 0.15], [-0.012, 0.125, Math.PI - 0.1], [0.022, 0.12, Math.PI + 0.05], [0.05, 0.105, Math.PI - 0.2], [-0.03, -0.13, 0.2], [0.035, -0.135, -0.15]]
-    .forEach(([x, y, r]) => { const tt = new THREE.Mesh(toothGeo, M.tooth); tt.position.set(x, y, 0.02 - Math.abs(x) * 0.4); tt.rotation.z = r; teeth.add(tt); });
-  const tash = buildTash(M.hair, 1.75); tash.g.position.set(0, -0.06, 0.212);
-  const cap = buildCap(M.cap, 0.235); cap.g.position.set(0, 0.255, -0.05); cap.g.rotation.x = 0.16;
   const inner = new THREE.Group(); inner.position.y = 0.06; g.add(inner);
-  inner.add(skull, chin, cheekL, cheekR, sockL, sockR, eyeL, eyeR, glowL, glowR, browL, browR, nose, mouth, throat, teeth, tash.g, cap.g);
-  layer(g, [skull, chin], null, [glowL, glowR, throat]);
-  g.userData = { skull, chin, mouth, throat, teeth, eyeL, eyeR, glowL, glowR, browL, browR, moustache: tash.g, moustacheL: tash.a, moustacheR: tash.b, cap: cap.g, materials: M, fade };
+  const J = joints('scare', inner, { jaw: 'skull', tashL: 'skull', tashR: 'skull', browL: 'skull', browR: 'skull' });
+  ghostSkin('scare', inner, J, M);
+  const eyes = [1, -1].map(s => { const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.0095, 12, 10), new THREE.MeshBasicMaterial({ color: 0xf2ffff, transparent: true })), l = glowSprite(GHOST_CYAN, 0.9); pupil.position.set(s * 0.084, 0.052, 0.135); l.position.set(0, 0, 0.03); pupil.renderOrder = 1; l.renderOrder = 2; pupil.add(l); J.skull.add(pupil); return { pupil, glow: l }; });
+  const throat = glowSprite(GHOST_CYAN, 0.35); throat.position.set(0, -0.27, 0.1); throat.scale.set(0.12, 0.2, 1); throat.renderOrder = 2; J.skull.add(throat);
+  g.userData = { J, eyes, throat, materials: M, fade, time };
   animateScareFace(g, 0, 1);
   return g;
 }
@@ -474,15 +383,14 @@ export function animateScareFace(f, t, k = 1) {
   const pop = smooth(0, 0.18, k), s = 0.6 + 0.4 * pop + 0.08 * Math.sin(Math.min(1, k / 0.25) * Math.PI);
   f.scale.setScalar(s * 0.86);
   f.rotation.set(Math.sin(t * 31) * 0.03, Math.sin(t * 23) * 0.04, Math.sin(t * 37) * 0.05);
-  const scream = 1 + 0.1 * Math.sin(t * 34), open = 0.55 + 0.45 * pop;
-  U.mouth.scale.set(0.78 * (1 + 0.05 * Math.sin(t * 29)), 1.6 * scream * open, 0.5);
-  U.mouth.position.y = -0.27 - 0.06 * (scream * open - 1);
-  U.chin.position.y = -0.42 - 0.05 * pop * scream;
-  U.teeth.children.forEach((c, i) => { if (i > 3) c.position.y = -0.13 - 0.06 * pop * scream; });
-  U.moustacheL.rotation.z = 0.2 + 0.08 * Math.sin(t * 40); U.moustacheR.rotation.z = -0.2 - 0.08 * Math.sin(t * 43);
+  const scream = 1 + 0.1 * Math.sin(t * 34), J = U.J;
+  J.jaw.position.copy(J.jaw.userData.rest); J.jaw.position.y += 0.055 - 0.105 * pop * scream; J.jaw.rotation.x = 0.16 * pop * scream;   // it opens further than a jaw should
+  J.jaw.position.x += 0.006 * Math.sin(t * 29);
+  J.tashL.rotation.z = 0.16 + 0.08 * Math.sin(t * 40); J.tashR.rotation.z = -0.16 - 0.08 * Math.sin(t * 43);
+  J.browL.rotation.z = 0.12 * pop + 0.03 * Math.sin(t * 38); J.browR.rotation.z = -0.12 * pop + 0.03 * Math.sin(t * 33);
   const flick = 0.75 + 0.25 * Math.sin(t * 57) * Math.sin(t * 13);
-  U.glowL.material.opacity = U.glowR.material.opacity = flick;
-  U.glowL.scale.setScalar(0.16 * (0.9 + 0.2 * flick)); U.glowR.scale.copy(U.glowL.scale);
-  U.throat.material.opacity = 0.25 + 0.15 * flick;
+  for (const e of U.eyes) { e.glow.material.opacity = flick; e.glow.scale.setScalar(0.17 * (0.9 + 0.2 * flick)); e.pupil.material.opacity = smooth(0, 0.06, k); }
+  U.throat.material.opacity = 0.22 + 0.15 * flick; U.throat.position.y = -0.27 - 0.05 * pop; U.throat.scale.y = 0.2 + 0.08 * pop * scream;
+  U.time.value = t * 3;
   U.fade.value = smooth(0, 0.06, k);
 }

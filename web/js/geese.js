@@ -1,18 +1,17 @@
-// Geese: three breeds on buildGoose()'s rig, the tree monster goose, and the
-// boss crown. Procedural low-poly like the rest of the scene (primitives only,
-// no asset files).
+// Geese: the sculpted breeds, the goslings, the Boss and its crown, and the
+// tree monster goose.
 //
-// Breeds (buildGooseBreed): drop-in replacements for world.js buildGoose().
-// Same userData parts (body, neckPivot, wingL, wingR, legL, legR, footL,
-// footR, carry, alert), same origin (feet), facing (+Z), root scale (1.15) and
-// the same carry point in the beak, so main.js animates every breed with the
-// code it already has. The differences main.js may notice:
-//   - body is a Group (belly, breast and tail ride its wobble), not one Mesh.
-//   - wingL/wingR are Groups hinged at the lower edge of the folded wing, so
-//     main.js's rotation.z = -|flap| (L) / +|flap| (R) swings them outward.
-//   - legs use Euler order 'YXZ' with rotation.y = PI, so main.js's
-//     legL.rotation.x = +wob swings the bottom of the leg forward, in step
-//     with footL.position.z = 0.06 + wob * 0.08 (the old legs went backward).
+// Breeds (buildGooseBreed): sculpted in tools/sculpt/models/_goose.mjs. The
+// caller poses these userData parts and never sees the bones:
+//   body       rotation.z wobbles the barrel; hang clothes on it
+//   neckPivot  rotation aims the head; the crown and the stolen ball ride on it
+//   wingL/R    |rotation.z| 0..0.9 opens and beats the wing
+//   legL/R     rotation.x, and footL/R position.z around 0.06, take the steps
+// A rig turns those into joints every time the goose's matrices update, so no
+// caller has to: the neck is a chain of five joints that shares out
+// neckPivot's rotation, and the pivot itself is carried to the end of the chain.
+// The same goose is a gosling when it is scaled small, and the Boss once it
+// wears the crown (see formOf). The far mesh takes over by size on screen.
 //
 // Monster (buildMonsterGoose / animateMonsterGoose): a 3 m yeti-goose. Origin
 // at the feet, facing +Z. animateMonsterGoose never touches g.position,
@@ -20,6 +19,9 @@
 // y = 0 by itself.
 
 import * as THREE from 'three';
+import { loadModels, model, attachModel, surface } from './models.js';
+
+await loadModels(['goose-embden', 'goose-toulouse', 'goose-canada', 'goose-boss', 'gosling', 'crown']);
 
 // ---------------------------------------------------------------- helpers
 function mat(color, { rough = 0.85, metal = 0, glow = 0.12, flat = false, map = null, vc = false, side } = {}) {
@@ -103,9 +105,7 @@ function onEllipsoid(c, r, dir, push = 0) {
   return new THREE.Vector3(c[0] + d.x * (t + push), c[1] + d.y * (t + push), c[2] + d.z * (t + push));
 }
 
-// Canvas textures, cached. Spheres map canvas rows to latitude, so:
-// - gradTex(stops) on an unrotated body: back (top row) -> belly (bottom row);
-// - barTex on a wing whose geometry was turned pole-forward: rows run front -> back.
+// Canvas textures, cached.
 const _tex = new Map();
 function canvasTex(key, w, h, draw) {
   if (_tex.has(key)) return _tex.get(key);
@@ -114,28 +114,6 @@ function canvasTex(key, w, h, draw) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   _tex.set(key, t);
   return t;
-}
-const hex = n => '#' + n.toString(16).padStart(6, '0');
-function gradTex(key, stops) {
-  return canvasTex('grad:' + key, 8, 128, (x, w, h) => {
-    const g = x.createLinearGradient(0, 0, 0, h);
-    for (const [s, col] of stops) g.addColorStop(s, hex(col));
-    x.fillStyle = g; x.fillRect(0, 0, w, h);
-  });
-}
-// Feather rows: dark feathers with pale scalloped edges, darker primaries at the back.
-function barTex(key, base, edge, tip, rows = 6) {
-  return canvasTex('bar:' + key, 128, 256, (x, w, h) => {
-    x.fillStyle = hex(base); x.fillRect(0, 0, w, h);
-    x.strokeStyle = hex(edge); x.lineWidth = 3;
-    for (let i = 1; i <= rows; i++) {
-      const y = h * 0.3 + (h * 0.48) * (i / rows);
-      x.beginPath();
-      for (let u = 0; u <= w; u += 16) x.arc(u + 8, y - 6, 8, 0.1 * Math.PI, 0.9 * Math.PI);
-      x.stroke();
-    }
-    x.fillStyle = hex(tip); x.fillRect(0, h * 0.8, w, h * 0.2);
-  });
 }
 
 // webbed goose foot, flat, origin at its middle, toes toward +z
@@ -170,132 +148,226 @@ function bangSprite() {
 }
 
 // ================================================================ breeds
-// Shared geometry (pre-scale goose units; the root is scaled 1.15):
-// neckPivot at (0, 0.62, 0.35); head centre (0, 0.56, 0.05) in neckPivot;
-// beak tip ~ (0, 0.535, 0.32); carry (0, 0.5, 0.36) in neckPivot.
-const BREEDS = {
-  embden: {
-    bodyR: 0.32, bodyY: 0.5, bodyS: [1, 0.8, 1.45],
-    back: 0xf3f1ea, flank: 0xf7f5ef, belly: 0xffffff,
-    breast: [0xfbfaf5, [0, 0.47, 0.2], [0.24, 0.23, 0.23]],
-    paunch: [0xf5f3ec, [0, 0.36, -0.06], [0.23, 0.14, 0.3]],
-    wing: { base: 0xe9e6de, edge: 0xfaf9f5, tip: 0xd6d2c8 },
-    tail: 0xefede6, vent: null,
-    neck: 0xf6f4ee, neckR: [0.1, 0.07], neckFrom: -0.06,
-    head: 0xf8f6f0, headS: [0.86, 0.88, 1.24],
-    beak: 0xff8a1e, beakR: 0.05, nail: 0xf59a52,
-    eye: 0x1d2a4a, legs: 0xff8a1e, legH: 0.3, glow: 0.2,
-  },
-  toulouse: {
-    bodyR: 0.335, bodyY: 0.47, bodyS: [1.12, 0.82, 1.4],
-    back: 0x575551, flank: 0x7d7a74, belly: 0xe4e2dd,
-    breast: [0x8a8680, [0, 0.43, 0.21], [0.27, 0.25, 0.24]],
-    paunch: [0xe9e5dd, [0, 0.27, -0.05], [0.3, 0.19, 0.38]],     // the low, nearly-dragging keel
-    wing: { base: 0x4a4744, edge: 0x908b84, tip: 0x2c2a28 },
-    tail: 0x4a4744, vent: 0xf2efe9,
-    neck: 0x77736d, neckR: [0.125, 0.082], neckFrom: -0.06,
-    head: 0x7a766f, headS: [0.95, 0.9, 1.18],
-    beak: 0xf07a28, beakR: 0.058, nail: 0xd9a070,
-    dewlap: 0x837f78,
-    eye: 0x1a1410, legs: 0xf07a28, legH: 0.26, glow: 0.13,
-  },
-  canada: {
-    bodyR: 0.31, bodyY: 0.5, bodyS: [0.88, 0.72, 1.55],
-    back: 0x5e4836, flank: 0x856a52, belly: 0xd8ccb6,
-    breast: [0xcfc1a8, [0, 0.47, 0.22], [0.2, 0.2, 0.2]],
-    paunch: [0xe4dccb, [0, 0.39, -0.05], [0.2, 0.12, 0.3]],
-    wing: { base: 0x5a4431, edge: 0x7a6650, tip: 0x241e1a, rows: 4 },
-    tail: 0x161616, vent: 0xffffff,
-    neck: 0x141414, neckR: [0.088, 0.06], neckFrom: -0.17,             // starts low in a slim body: reads long
-    head: 0x161616, headS: [0.82, 0.86, 1.24], chinstrap: 0xffffff,
-    beak: 0x1c1c1c, beakR: 0.046, nail: 0x0c0c0c,
-    eye: 0x050505, legs: 0x262626, legH: 0.31, glow: 0.12,
-  },
-};
-export const GOOSE_BREEDS = Object.keys(BREEDS);
+export const GOOSE_BREEDS = ['embden', 'toulouse', 'canada'];
+const GOOSE_SCALE = 1.15;
 
-export function buildGooseBreed(breed = 'embden') {
-  const S = BREEDS[breed] ?? BREEDS.embden;
-  const key = BREEDS[breed] ? breed : 'embden';
-  const g = new THREE.Group(); g.name = 'Goose:' + key;
-  const G = S.glow;
-  const plain = c => mat(c, { glow: G });
-
-  // body: a Group at the body centre, so main.js's rotation.z wobbles the lot
-  const body = group(g, 0, S.bodyY, 0);
-  const bodyMat = mat(0xffffff, { map: gradTex(key, [[0, S.back], [0.42, S.flank], [0.7, S.belly], [1, S.belly]]), glow: G });
-  const core = mesh(sph(S.bodyR, 20, 14), bodyMat, body); core.scale.set(...S.bodyS);
-  const [bc, bp, br] = S.breast;
-  const breast = mesh(sph(1, 20, 14), plain(bc), body, bp[0], bp[1] - S.bodyY, bp[2]); breast.scale.set(...br);
-  const [pc, pp, pr] = S.paunch;
-  const paunch = mesh(sph(1, 20, 14), plain(pc), body, pp[0], pp[1] - S.bodyY, pp[2]); paunch.scale.set(...pr);
-  // tail: a flat fan tipped up a little
-  const tailGeo = new THREE.ConeGeometry(0.15, 0.22, 8); tailGeo.translate(0, 0.11, 0);
-  const tail = mesh(tailGeo, plain(S.tail), body, 0, 0.08, -S.bodyR * S.bodyS[2] + 0.06);
-  tail.rotation.x = -Math.PI / 2 + 0.38; tail.scale.set(1.25, 1, 0.42);
-  if (S.vent) {   // pale undertail (Toulouse) / white rump band (Canada)
-    const v = mesh(sph(1, 12, 8), plain(S.vent), body, 0, key === 'canada' ? 0.05 : -0.04, -S.bodyR * S.bodyS[2] + 0.08);
-    v.scale.set(key === 'canada' ? 0.17 : 0.2, key === 'canada' ? 0.09 : 0.12, 0.11);
-  }
-
-  // wings: hinged at the lower edge of the folded wing
-  const wingTex = barTex(key, S.wing.base, S.wing.edge, S.wing.tip, S.wing.rows);
-  const wingMat = mat(0xffffff, { map: wingTex, glow: G });
-  const tipMat = plain(S.wing.tip);
-  const wingGeo = sph(0.22, 14, 12); wingGeo.rotateX(Math.PI / 2);     // pole forward: canvas rows run front -> back
-  const wx = S.bodyR * S.bodyS[0] * 0.86, wy = S.bodyY - 0.08;
-  const mkWing = s => {
-    const w = group(g, s * wx, wy, -0.05);
-    const m = mesh(wingGeo, wingMat, w, 0, 0.12, 0); m.scale.set(0.36, 0.7, 1.38);
-    const prim = mesh(new THREE.ConeGeometry(0.06, 0.3, 6), tipMat, w, -s * 0.03, 0.16, -0.36);
-    prim.rotation.x = -Math.PI / 2 + 0.25; prim.scale.set(0.5, 1, 1);
-    return w;
+// Feather rows for the coat: overlapping scallops that run from the breast to
+// the tail and down the neck, as paint (shadow under each edge) and relief.
+const PLUMES = `
+vec2 scallop(vec2 q) {               // x = 0..1 along the feather, y = distance inside its tip
+  float r = floor(q.y), y = q.y - r;
+  float xa = fract(q.x + 0.5 * mod(r - 1.0, 2.0)) - 0.5, tip = 0.1 + 0.62 * sqrt(max(0.0, 1.0 - 4.0 * xa * xa));
+  if (y < tip) return vec2((1.0 + y) / 1.72, tip - y);
+  float xb = fract(q.x + 0.5 * mod(r, 2.0)) - 0.5, tipb = 1.1 + 0.62 * sqrt(max(0.0, 1.0 - 4.0 * xb * xb));
+  return vec2(y / 1.72, min(tipb - y, 1.0) + (y - tip < 0.22 ? -10.0 * (0.22 - (y - tip)) : 0.0));
+}
+vec2 plumes(vec3 p, out float fade) {
+  float neck = smoothstep(NECK_Y - 0.03, NECK_Y + 0.03, p.y);
+  vec2 b = vec2(atan(p.x, p.y - BODY_Y) * 3.2, -p.z * 13.0 + abs(p.x) * 4.0), n = vec2(atan(p.x, NECK_Z - p.z) * 2.55, -p.y * 24.0);
+  vec2 q = neck > 0.5 ? n : b; float breast = smoothstep(0.13, 0.17, p.z) * (1.0 - neck);
+  if (breast > 0.5) q = vec2(atan(p.x, p.z + 0.02) * 3.6, -p.y * 15.0); vec2 w = fwidth(q);
+  fade = (1.0 - smoothstep(0.25, 0.7, max(min(w.x, 0.7), w.y))) * abs(neck * 2.0 - 1.0) * abs(breast * 2.0 - 1.0) * (1.0 - smoothstep(HEAD_Y - 0.1, HEAD_Y - 0.03, p.y));
+  return scallop(q);
+}`;
+function plumage({ depth = 1, edge = null, edgeAmount = 0.6, pattern = '', y, neckY, neckZ, headY }) {
+  if (!depth) return surface(0xffffff, { rough: 0.95, fuzz: 0.5, bump: 0.22, grain: 330, pattern });   // down, not feathers
+  const m = surface(0xffffff, { rough: 0.86, fuzz: 0.34, glow: 0.07, pattern: `
+    float edging = 1.0;
+    ${pattern}
+    float fade; vec2 pl = plumes(p, fade);
+    float under = clamp(-pl.y / 2.2, 0.0, 1.0);
+    col *= 1.0 - fade * ${depth.toFixed(2)} * (0.34 * under * under + 0.1 * (1.0 - pl.x));
+    ${edge == null ? '' : `col = mix(col, HEX(${edge}), fade * edging * ${edgeAmount.toFixed(2)} * smoothstep(0.2, 0.06, abs(pl.y - 0.07)) * (1.0 - under));`}` });
+  const paint = m.onBeforeCompile, key = m.customProgramCacheKey() + `|plumes|${[depth, y, neckY, neckZ, headY]}`;
+  m.customProgramCacheKey = () => key;
+  m.onBeforeCompile = s => {
+    paint(s);
+    s.fragmentShader = `#define BODY_Y ${y.toFixed(3)}\n#define NECK_Y ${neckY.toFixed(3)}\n#define NECK_Z ${neckZ.toFixed(3)}\n#define HEAD_Y ${headY.toFixed(3)}\n` + s.fragmentShader
+      .replace('void main() {', PLUMES + '\nvoid main() {')
+      .replace('#include <normal_fragment_maps>', `{ float fade; vec2 pl = plumes(vRest, fade); float h = pl.x * 0.012 * ${depth.toFixed(2)};
+        vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1);
+        vec3 g = sign(det) * (clamp(dFdx(h), -0.004, 0.004) * r1 + clamp(dFdy(h), -0.004, 0.004) * r2); normal = normalize(abs(det) * normal - g * fade * 0.7); }`);
   };
-  const wingL = mkWing(1), wingR = mkWing(-1);
+  return m;
+}
+// Eyes are painted by direction from the ball's centre, so the pupil is round at any mesh density.
+const eyeball = ({ at: [x, y, z], iris, pupil = 0.9, ring = 0.3, look = [0.64, -0.03, 0.76], rim = 0x1a1210, glint = 0.975, milky = false, lid = null }) => surface(0xffffff, { rough: 0.16, fuzz: 0, glow: 0.22, pattern: `
+  vec3 d = normalize(vec3(abs(p.x) - ${x.toFixed(4)}, p.y - ${y.toFixed(4)}, p.z - ${z.toFixed(4)})); float a = dot(d, normalize(vec3(${look.map(v => v.toFixed(3)).join(', ')})));
+  vec3 ir = HEX(${iris}) * (0.65 + 0.6 * smoothstep(${ring.toFixed(2)}, ${pupil.toFixed(2)}, a));
+  col = mix(HEX(${rim}), ir, smoothstep(${ring.toFixed(3)} - 0.03, ${ring.toFixed(3)} + 0.03, a));
+  col = mix(col, vec3(0.006), smoothstep(${pupil.toFixed(3)} - 0.012, ${pupil.toFixed(3)} + 0.012, a));
+  ${milky ? 'if (p.x < 0.0) col = mix(vec3(0.62, 0.7, 0.72), vec3(0.35, 0.42, 0.45), smoothstep(0.9, 0.97, a));' : ''}
+  float shut = 0.0; ${lid == null ? '' : `float cut = d.y + 0.5 * d.z - 0.2 * abs(d.x) - 0.42; shut = smoothstep(-0.02, 0.02, cut); col *= 1.0 - 0.7 * smoothstep(-0.3, 0.0, cut); col = mix(col, HEX(${lid}) * (0.75 + 0.5 * cut), shut);`}
+  col += vec3(7.0) * (1.0 - shut) * smoothstep(${glint.toFixed(3)}, ${(glint + 0.012).toFixed(3)}, dot(d, normalize(vec3(sign(p.x) * 0.12 + 0.62, 0.32, 0.72))));` });
+// The bite line, the nostrils and the nail, painted on the beak.
+const horny = ({ head: [, y, z], line = 0x5a2208, bite = 1, teeth = 1, len = 1, nail = null, size = 1, extra = '' }) => surface(0xffffff, { rough: 0.42, fuzz: 0.18, pattern: `
+  vec3 b = (p - vec3(0.0, ${y.toFixed(3)}, ${z.toFixed(3)})) / ${size.toFixed(3)}; b.z = b.z < 0.075 ? b.z : 0.075 + (b.z - 0.075) / ${len.toFixed(2)};
+  if (b.z > 0.04 && b.y > -0.2) {
+    float lip = -0.037 - 0.012 * smoothstep(0.1, 0.24, b.z) + 0.02 * smoothstep(0.12, 0.07, b.z) + ${(0.0016 * teeth).toFixed(4)} * sin(b.z * 520.0) * smoothstep(0.21, 0.17, b.z);
+    float w = max(fwidth(b.y), 0.0012);
+    col = mix(col, HEX(${line}) * 0.5, ${bite.toFixed(2)} * (1.0 - smoothstep(0.0016, 0.0016 + w * 1.5, abs(b.y - lip))) * step(b.z, 0.232));
+    col *= 1.0 - 0.25 * smoothstep(lip, lip - 0.01, b.y);
+    vec2 n = (vec2(b.z - 0.128, b.y + 0.002) * mat2(0.96, -0.28, 0.28, 0.96)) / vec2(0.014, 0.0055);
+    col = mix(col, HEX(${line}) * 0.35, 1.0 - smoothstep(0.7, 1.1, length(n)));
+    ${nail == null ? '' : `col = mix(col, HEX(${nail}), smoothstep(0.218, 0.226, b.z) * step(lip, b.y));`}
+    ${extra}
+  }` });
 
-  // neck + head (all in neckPivot so the head peck/strut stays as before)
-  const neckPivot = group(g, 0, 0.62, 0.35);
-  const neckMat = plain(S.neck);
-  mesh(taperTube([[0, S.neckFrom, -0.06], [0, 0.16, -0.025], [0, 0.34, 0.02], [0, 0.5, 0.035]], S.neckR, 12, 9), neckMat, neckPivot);
-  const head = mesh(sph(0.12, 16, 12), plain(S.head), neckPivot, 0, 0.56, 0.05); head.scale.set(...S.headS);
-  // a little brow ridge so the head is not a ball
-  const ridge = mesh(sph(0.07, 10, 8), plain(S.head), neckPivot, 0, 0.6, 0.11); ridge.scale.set(1.15, 0.7, 1.3);
-  const beakGeo = new THREE.ConeGeometry(S.beakR, 0.2, 10); beakGeo.rotateX(Math.PI / 2);
-  const beak = mesh(beakGeo, mat(S.beak, { rough: 0.55, glow: G }), neckPivot, 0, 0.535, 0.22); beak.scale.set(1.05, 0.74, 1);
-  const nail = mesh(sph(0.015, 8, 6), mat(S.nail, { rough: 0.5, glow: G }), neckPivot, 0, 0.537, 0.305); nail.scale.set(1, 0.6, 1.4);
-  if (S.chinstrap) {   // Canada: the white cheek patch that wraps under the chin
-    const strap = mesh(sph(1, 16, 10), plain(S.chinstrap), neckPivot, 0, 0.525, 0.035);
-    strap.scale.set(0.112, 0.07, 0.1);
+const _forms = new Map();
+/** Everything one kind of goose shares: baked model, materials, joint chain. */
+function form(name) {
+  if (_forms.has(name)) return _forms.get(name);
+  const F = FORMS[name], M = model(F.model ?? 'goose-' + name), at = Object.fromEntries(M.bones), feathers = surface(0xffffff, { rough: 0.82, fuzz: 0.3, glow: 0.07, ...F.feathers });
+  feathers.side = THREE.DoubleSide;
+  const f = { M, at: Object.fromEntries(Object.entries(at).map(([k, v]) => [k, new THREE.Vector3(...v)])), F,
+    mats: { coat: plumage({ y: at.body[1], neckY: at.neck1[1] + 0.02, neckZ: at.neck3[2], headY: at.skull[1], ...F.coat }), feathers, horn: horny({ head: at.skull, size: F.size, ...F.beak }), eyes: eyeball({ at: at.eye, ...F.eye }) } };
+  _forms.set(name, f); return f;
+}
+const FORMS = {
+  embden: {
+    size: 1.1, coat: { depth: 1.2, pattern: 'col = mix(HEX(0xfcf8f0), HEX(0xe9dfce), smoothstep(0.55, 0.2, p.y));' },
+    eye: { iris: 0xf0a818, lid: 0xd9c9b4 }, beak: { nail: 0xffb468 }, carry: [0, 0.5, 0.362] },
+  toulouse: {
+    size: 1.2, coat: { depth: 1.1, edge: 0xc9c2b6, edgeAmount: 0.55, pattern: `
+      vec3 back = HEX(0x5c5854), front = HEX(0x8f8a83), pale = HEX(0xf1ece2);
+      col = mix(front, back, smoothstep(0.2, -0.12, p.z) * smoothstep(0.42, 0.56, p.y));
+      col = mix(col, pale, smoothstep(0.02, -0.04, p.y - 0.36 + max(0.0, p.z) * 0.55 + sin(atan(p.x, p.z) * 14.0) * 0.012 - smoothstep(-0.2, -0.45, p.z) * 0.13));
+      col *= mix(1.0, 0.78, smoothstep(1.0, 1.12, p.y));` },
+    eye: { iris: 0x6b3a14, rim: 0xe07a22, ring: 0.4, lid: 0x6a645d }, beak: { nail: 0xe8c9a8 }, carry: [0, 0.49, 0.39] },
+  canada: {
+    size: 1.02, coat: { depth: 1.1, edge: 0xd8c6a8, edgeAmount: 0.5, pattern: `
+      vec3 back = HEX(0x6b523c), side = HEX(0x9a7d60), pale = HEX(0xe9dfca), ink = HEX(0x2f2c33);
+      col = mix(side, back, smoothstep(0.45, 0.6, p.y)); col = mix(col, HEX(0xd9caaf), smoothstep(0.16, 0.3, p.z)); col = mix(col, pale, smoothstep(0.42, 0.34, p.y + max(0.0, p.z) * 0.1));
+      col = mix(col, HEX(0xfaf6ee), smoothstep(-0.33, -0.36, p.z));
+      float w = max(fwidth(p.y), 0.003); float sock = smoothstep(-w, w, p.y - 0.735 + (p.z - 0.26) * 0.25 + 0.012 * sin(atan(p.x, p.z - 0.26) * 9.0)); col = mix(col, ink, sock); edging = 1.0 - sock;
+      vec2 c = vec2((p.z - 0.385) / 0.047, (p.y - 1.235 - (0.385 - p.z) * 0.55) / 0.056); float cheek = length(c) + 0.05 * sin(atan(c.y, c.x) * 7.0), cw = max(fwidth(cheek), 0.03);
+      col = mix(col, HEX(0xf7f2e8), 1.0 - smoothstep(1.0 - cw, 1.0 + cw, cheek));` },
+    eye: { iris: 0xc8681c, rim: 0x3a2c22, ring: 0.42, lid: 0x57504b }, beak: { line: 0x000000 }, carry: [0, 0.5, 0.36] },
+  boss: {
+    size: 1.15, coat: { depth: 1.3, pattern: `
+      col = mix(HEX(0xf6f0e6), HEX(0xcfc3b2), smoothstep(0.6, 0.2, p.y)); col = mix(col, HEX(0xb9ab9a), 0.5 * smoothstep(0.1, -0.35, p.z) * smoothstep(0.5, 0.7, p.y));
+      { float up = p.y - 1.175, on = step(p.x, -0.035) * smoothstep(0.088, 0.075, abs(up + 0.012)), seam = abs(p.z - 0.505 - up * 0.45 - 0.003 * sin(up * 110.0));
+        col = mix(col, HEX(0xd98a7c), on * smoothstep(0.0125, 0.007, seam)); col = mix(col, HEX(0x8c3b36), on * smoothstep(0.005, 0.0025, seam)); }
+      { vec3 a = p - vec3(0.09, 0.62, 0.42); float along = a.y + a.x * 0.7, across = a.x - a.y * 0.7, on = step(0.3, p.z) * smoothstep(0.1, 0.09, abs(along));
+        col = mix(col, HEX(0xd98a7c), on * smoothstep(0.013, 0.007, abs(across))); col = mix(col, HEX(0x8c3b36), on * smoothstep(0.005, 0.0025, abs(across)));
+        col = mix(col, HEX(0x6e2c2a), on * smoothstep(0.03, 0.026, abs(across)) * smoothstep(0.005, 0.003, abs(fract(along * 28.0) - 0.5) / 28.0)); }` },
+    eye: { iris: 0xff6a1a, milky: true, lid: 0xd2c1ad }, beak: { nail: 0x8a4a20 }, carry: [0, 0.49, 0.39], crown: [0, 0.636, 0.025] },
+  gosling: {
+    model: 'gosling', size: 1.75, coat: { depth: 0, pattern: `
+      col = mix(HEX(0xffd95e), HEX(0xffeaa0), smoothstep(0.5, 0.25, p.y)); float cap = smoothstep(0.02, 0.1, p.y - 0.85 + p.z * 0.3) + smoothstep(0.06, -0.12, p.z) * smoothstep(0.38, 0.52, p.y);
+      col = mix(col, HEX(0xa8903a), 0.75 * clamp(cap, 0.0, 1.0));`, }, feathers: { fuzz: 0.55 },
+    eye: { iris: 0x2a1a10, rim: 0x120c08, ring: 0.2, pupil: 0.7, glint: 0.955 }, beak: { bite: 0.35, teeth: 0, len: 0.5 }, carry: [0, 0.5, 0.36] },
+};
+
+// How neckPivot's rotation is shared down the chain, as a running total (1 = all
+// of it). Bending forward starts low, so the goose reaches down to the grass and
+// the head levels out; leaning back starts high, like a recoil.
+const DOWN = [1.35, 1.6, 1.5, 1.25, 1], BACK = [0.55, 0.95, 1.2, 1.15, 1], TURN = [0.2, 0.45, 0.7, 0.9, 1];
+const CHAIN = ['neck1', 'neck2', 'neck3', 'neck4', 'head'];
+const FOOT_Z = 0.06, STEP = 0.08;     // FOOT_Z and STEP are the caller's: footL.position.z = 0.06 +- 0.08
+const OPEN = { L: new THREE.Quaternion(), R: new THREE.Quaternion() };
+{ // an open wing: its outer face turns up, its tip turns out, its top edge trails
+  const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0));
+  OPEN.L.setFromRotationMatrix(m); OPEN.R.set(OPEN.L.x, -OPEN.L.y, -OPEN.L.z, OPEN.L.w);
+}
+const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _eu = new THREE.Euler(), _down = new THREE.Vector3(0, -1, 0), _Z = new THREE.Vector3(0, 0, 1), _X = new THREE.Vector3(1, 0, 0);
+const clamp01 = x => Math.min(1, Math.max(0, x));
+
+class GooseRig {
+  constructor(g, breed) {
+    this.g = g; this.breed = breed; this.form = null; this.skin = null; this.open = 0; this.last = 0; this.wob = 0; this.lift = 0; this.lod = 0; this.crown = null;
+    this.sphere = new THREE.Sphere();
+    this.j = Object.fromEntries(['neck1', 'neck2', 'neck3', 'neck4', 'head', 'wingL', 'midL', 'tipL', 'wingR', 'midR', 'tipR', 'shinL', 'shinR', 'footL', 'footR', 'skull', 'eye'].map(n => [n, new THREE.Object3D()]));
+    const { j } = this, u = g.userData; j.body = u.body; j.pivot = u.neckPivot; u.neckPivot.add(j.head);
+    for (const s of ['L', 'R']) { u.body.add(j['wing' + s]); j['wing' + s].add(j['mid' + s], j['tip' + s]); g.add(j['shin' + s], j['foot' + s]); }
+    g.add(j.neck1, j.neck2, j.neck3, j.neck4);
   }
-  if (S.dewlap) {      // Toulouse: the heavy fold of skin under the bill
-    const dew = mesh(sph(1, 12, 10), plain(S.dewlap), neckPivot, 0, 0.42, 0.09);
-    dew.scale.set(0.06, 0.13, 0.085);
-    const dew2 = mesh(sph(1, 10, 8), plain(S.dewlap), neckPivot, 0, 0.3, 0.05);
-    dew2.scale.set(0.05, 0.09, 0.06);
+  formOf() {
+    const { g, breed } = this;
+    if (g.scale.x < GOOSE_SCALE * 0.7) return 'gosling';
+    this.crown = g.userData.neckPivot.children.find(o => o.name === 'BossCrown') ?? null;
+    return this.crown ? 'boss' : breed;
   }
-  const eyeMat = mat(S.eye, { rough: 0.25, glow: 0.02 });
-  const shine = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  for (const s of [1, -1]) {
-    const e = mesh(sph(0.022, 8, 6), eyeMat, neckPivot, s * 0.083, 0.6, 0.1);
-    if (key !== 'canada') mesh(sph(0.007, 6, 4), shine, e, s * 0.012, 0.008, 0.012);
+  /** Put on a form's meshes. Joints go to its bind pose first; the caller's pose follows straight after. */
+  wear(name) {
+    this.form = name; const { g, j } = this, u = g.userData, f = form(name), { at } = f; this.f = f;
+    if (this.skin) { for (const m of Object.values(this.skin.parts)) g.remove(m); this.skin.skeleton.dispose(); }
+    const posed = [j.body.rotation.z, j.pivot.rotation.clone()];
+    for (const o of Object.values(j)) { o.rotation.set(0, 0, 0); o.scale.setScalar(1); }
+    j.body.position.copy(at.body); j.pivot.position.copy(at.pivot); j.head.position.copy(at.head).sub(at.pivot);
+    for (const n of ['neck1', 'neck2', 'neck3', 'neck4', 'shinL', 'shinR', 'footL', 'footR']) j[n].position.copy(at[n]);
+    for (const s of ['L', 'R']) { j['wing' + s].position.copy(at['wing' + s]).sub(at.body); for (const k of ['mid', 'tip']) j[k + s].position.copy(at[k + s]).sub(at['wing' + s]); }
+    this.skin = attachModel(f.M.name, g, j, f.mats);
+    j.body.rotation.z = posed[0]; j.pivot.rotation.copy(posed[1]);
+    for (const m of Object.values(this.skin.parts)) { m.frustumCulled = true; m.boundingSphere = this.sphere; }
+    this.skin.parts.eyes.castShadow = false;
+    this.skin.parts.coat.onBeforeRender = (r, s, cam) => this.pickLod(cam);
+    this.lod = 0;
+    u.carry.position.set(...f.F.carry);
+    if (this.crown && f.F.crown) this.crown.position.set(...f.F.crown);
   }
+  /** Swap meshes by how tall the goose stands on screen, with some slack so it never flickers. */
+  pickLod(cam) {
+    const tall = 1.5 * this.g.scale.x * cam.projectionMatrix.elements[5] / Math.max(0.1, _v.setFromMatrixPosition(cam.matrixWorld).distanceTo(this.sphere.center));
+    const lod = tall < (this.lod ? 0.24 : 0.2) ? 1 : 0;
+    if (lod !== this.lod) { this.lod = lod; this.skin.setLod(lod); }
+  }
+  pose() {
+    const u = this.g.userData, { j, f: { at, F } } = this, now = performance.now() / 1000, dt = Math.min(0.1, now - this.last); this.last = now;
+    const aim = u.neckPivot.rotation, dip = clamp01(aim.x / 1.4);
+    // the body tips forward to help a long reach
+    u.body.rotation.x = dip * dip * 0.3; u.body.updateMatrix();
+    // ---- neck
+    const p = _w.copy(at.neck1).sub(at.body).applyMatrix4(u.body.matrix), share = aim.x > 0 ? DOWN : BACK;
+    for (let i = 0; i < 5; i++) {
+      const k = i / 4, q = i < 4 ? j[CHAIN[i]].quaternion : _qa;
+      q.setFromEuler(_eu.set(i < 4 ? aim.x * share[i] : aim.x, aim.y * TURN[i], aim.z * TURN[i])).premultiply(_qb.copy(u.body.quaternion).slerp(_qi, i < 4 ? 0.25 + k * 0.75 : 1));
+      if (i < 4) { j[CHAIN[i]].position.copy(p); p.add(_v.copy(at[CHAIN[i + 1]]).sub(at[CHAIN[i]]).applyQuaternion(q)); }
+      else u.neckPivot.position.copy(p).sub(_v.copy(at.head).sub(at.pivot).applyQuaternion(q));
+    }
+    // ---- wings: the caller's flap is an angle that beats against zero; holding its
+    // recent peak keeps the wing spread while it beats
+    const flap = clamp01(Math.max(Math.abs(u.wingL.rotation.z), Math.abs(u.wingR.rotation.z)) / 0.9);
+    this.open = Math.max(flap, this.open * Math.exp(-dt / 0.22)); if (this.open < 0.004) this.open = 0;
+    const open = Math.min(1, this.open * 1.25), spread = open * open * (3 - 2 * open), beat = this.open ? (flap / this.open) * 1.25 - 0.4 : 0;
+    for (const [s, k] of [['L', 1], ['R', -1]]) {
+      const w = j['wing' + s];
+      w.quaternion.copy(_qi).slerp(OPEN[s], spread * 0.92).premultiply(_qa.setFromAxisAngle(_Z, k * beat * spread));
+      w.position.copy(at['wing' + s]).sub(at.body); w.position.y += spread * 0.05; w.scale.set(1, 1 + spread * 0.6, 1 + spread * 0.35);
+      j['mid' + s].rotation.set(-spread * 0.1, 0, 0); j['tip' + s].rotation.set(spread * 0.22, 0, k * spread * beat * -0.2);
+      j['mid' + s].position.copy(at['mid' + s]).sub(at['wing' + s]).z -= 0; j['tip' + s].position.copy(at['tip' + s]).sub(at['wing' + s]).z -= spread * 0.03;
+    }
+    // ---- legs: the foot that is moving forward lifts
+    const step = (u.footL.position.z - FOOT_Z) / STEP, wob = step || Math.sin(u.legL.rotation.x) * 1.6, rate = dt > 0 ? (wob - this.wob) / dt : 0; this.wob = wob;
+    this.lift += (clamp01(Math.abs(rate) / 4) * Math.sign(rate) - this.lift) * Math.min(1, dt * 30);
+    for (const [s, k] of [['L', 1], ['R', -1]]) {
+      const foot = j['foot' + s], shin = j['shin' + s], z = k * wob, up = clamp01(k * this.lift) * Math.max(0, 1 - z * z) * 0.075;
+      foot.position.copy(at['foot' + s]); foot.position.z += z * STEP * 1.2; foot.position.y += up; foot.rotation.x = up * 7;
+      shin.position.copy(at['shin' + s]);
+      _v.copy(foot.position).sub(shin.position); const len = _v.length(); shin.quaternion.setFromUnitVectors(_down, _v.divideScalar(len)); shin.scale.y = len / (at['shin' + s].y - at['foot' + s].y);
+    }
+  }
+  update() {
+    const want = this.formOf(); if (want !== this.form) this.wear(want);
+    this.pose();
+    const { g } = this; g.updateWorldMatrix(true, false);
+    this.sphere.center.set(0, 0.6, 0.05).applyMatrix4(g.matrixWorld); this.sphere.radius = 1.15 * g.matrixWorld.getMaxScaleOnAxis();
+  }
+}
 
-  // legs: Euler 'YXZ' + y = PI so +rotation.x swings the leg bottom forward
-  const legMat = mat(S.legs, { rough: 0.6, glow: G });
-  const legGeo = new THREE.CylinderGeometry(0.028, 0.024, S.legH, 7);
-  const mkLeg = s => { const l = mesh(legGeo, legMat, g, s * 0.1, S.legH / 2, 0.02); l.rotation.set(0, Math.PI, 0, 'YXZ'); return l; };
-  const legL = mkLeg(1), legR = mkLeg(-1);
-  const footGeo = webFootGeo(0.15, 0.17, 0.018);
-  const footL = mesh(footGeo, legMat, g, 0.1, 0.01, 0.06);
-  const footR = mesh(footGeo, legMat, g, -0.1, 0.01, 0.06);
-
-  // the stolen ball rides in the beak (same point as buildGoose)
-  const carry = group(neckPivot, 0, 0.5, 0.36);
-  const alert = bangSprite(); g.add(alert);
-
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+/** A goose of the given breed: feet at the origin, facing +Z, root scale 1.15. */
+export function buildGooseBreed(breed = 'embden') {
+  const kind = GOOSE_BREEDS.includes(breed) ? breed : 'embden';
+  const g = new THREE.Group(); g.name = 'Goose:' + kind; g.scale.setScalar(GOOSE_SCALE);
+  const body = group(g, 0, 0.5, 0), neckPivot = group(g, 0, 0.62, 0.35), wingL = group(g), wingR = group(g), legL = group(g), legR = group(g);
+  const footL = group(g, 0, 0, FOOT_Z), footR = group(g, 0, 0, FOOT_Z), carry = group(neckPivot, 0, 0.5, 0.36), alert = bangSprite(); g.add(alert);
   g.userData = { body, neckPivot, wingL, wingR, legL, legR, footL, footR, carry, alert };
-  g.scale.setScalar(1.15);
+  const rig = new GooseRig(g, kind), plain = g.updateMatrixWorld; let busy = false;
+  g.updateMatrixWorld = function (force) {
+    if (!busy) { busy = true; try { rig.update(); } finally { busy = false; } }   // attachModel updates matrices itself while a form goes on
+    plain.call(this, force);
+  };
+  g.addEventListener('removed', () => rig.skin?.skeleton.dispose());              // only the bone texture is this goose's own
   return g;
 }
 
@@ -609,25 +681,15 @@ export function animateMonsterGoose(g, t, state = { mode: 'idle' }) {
 // crown: parent it to a goose's neckPivot (it sits on the head out of the box);
 // aura: parent it to the goose root (a flat ring at its feet). Both are in
 // goose units, so they inherit the boss's 1.15 * 1.8 root scale.
+let _crownMats = null;
 export function buildBossCrown() {
   const crown = new THREE.Group(); crown.name = 'BossCrown';
-  const gb = new Builder();
-  gb.add(new THREE.CylinderGeometry(0.068, 0.062, 0.04, 18, 1, true), M(0, 0.02, 0), 0xffffff);
-  gb.add(new THREE.TorusGeometry(0.066, 0.007, 5, 20), M(0, 0.0, 0, Math.PI / 2), 0xffffff);
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    const c = new THREE.ConeGeometry(0.021, 0.06, 4); c.translate(0, 0.03, 0);
-    gb.add(c, M(Math.sin(a) * 0.066, 0.038, Math.cos(a) * 0.066, 0, a, 0), 0xffffff);
-    gb.add(sph(0.01, 6, 5), M(Math.sin(a) * 0.066, 0.1, Math.cos(a) * 0.066), 0xffffff);
-  }
-  const band = new THREE.Mesh(gb.build(), new THREE.MeshStandardMaterial({ vertexColors: true, color: 0xffc928, metalness: 0.85, roughness: 0.28, emissive: 0x6a4200, side: THREE.DoubleSide }));
-  const jb = new Builder();
-  jb.add(new THREE.SphereGeometry(0.06, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), M(0, 0.008, 0, 0, 0, 0, 1, 0.75, 1), 0xb0122e);   // velvet cap
-  for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2 + Math.PI / 5; jb.add(sph(0.012, 8, 6), M(Math.sin(a) * 0.069, 0.02, Math.cos(a) * 0.069), i % 2 ? 0x2f7bff : 0xff2b4a); }
-  jb.add(sph(0.016, 8, 6), M(0, 0.02, 0.071), 0x2ee88a);
-  const jewels = new THREE.Mesh(jb.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, emissive: 0x2a0810 }));
-  band.castShadow = jewels.castShadow = true;
-  crown.add(band, jewels);
+  _crownMats ??= {
+    gold: surface(0xffbf30, { rough: 0.3, metal: 0.75, fuzz: 0.25, glow: 0.16 }),
+    velvet: surface(0xa01230, { rough: 0.95, fuzz: 1.4, bump: 0.12, grain: 700 }),
+    gems: surface(0xffffff, { rough: 0.08, fuzz: 0.9, glow: 0.35 }),
+  };
+  for (const p of model('crown').parts) { const m = new THREE.Mesh(p.geos[0], _crownMats[p.mat]); m.castShadow = p.name === 'gold'; crown.add(m); }
   crown.position.set(0, 0.655, 0.035); crown.rotation.set(-0.12, 0, 0.2);
 
   const tex = canvasTex('aura', 256, 256, (x, w) => {
