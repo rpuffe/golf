@@ -301,20 +301,9 @@ export function buildGoose() {
   return g;
 }
 
-// A label sprite that stays readable at distance (scaled in the frame loop).
-export function buildLabel(text, color = '#ffffff', bg = 'rgba(30,20,50,0.72)') {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
-  const x = c.getContext('2d');
-  x.font = 'bold 54px ui-rounded, system-ui, sans-serif';
-  const w = Math.min(500, x.measureText(text).width + 60);
-  x.fillStyle = bg; x.beginPath(); x.roundRect((512 - w) / 2, 22, w, 84, 42); x.fill();
-  x.fillStyle = color; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 256, 66);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
-  s.renderOrder = 10;
-  s.userData.aspect = 4;
-  return s;
-}
+// World labels are HTML tags placed by labels.js.
+import { buildLabel } from './labels.js';
+export { buildLabel };
 
 // ------------------------------------------------------------- balls
 export function buildBall(color = 0xffffff, ghost = false) {
